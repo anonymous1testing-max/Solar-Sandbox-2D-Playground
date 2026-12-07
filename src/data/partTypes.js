@@ -101,21 +101,21 @@ export const CONNECTOR_TYPES = {
     label: 'Hinge',
     points: 1,
     defaults: { unbreakable: false },
-    breakForce: 900,
+    breakForce: 1500,
     props: [unbreakableProp],
   },
   motor: {
     label: 'Motor',
     points: 1,
     defaults: { speed: 8, torque: 120, channel: '1', reverse: false, idle: 'hold', unbreakable: false },
-    breakForce: 1200,
+    breakForce: 1600,
     props: [...motorProps, unbreakableProp],
   },
   weld: {
     label: 'Bolt',
     points: 1,
     defaults: { rigid: true },
-    breakForce: 1500,
+    breakForce: 2000,
     props: [{ key: 'rigid', label: 'Rigid (never breaks)', kind: 'bool' }],
   },
   axle: {
@@ -125,7 +125,7 @@ export const CONNECTOR_TYPES = {
       speed: 8, torque: 120, channel: '1', reverse: false, idle: 'free',
       frequency: 4, damping: 0.6, axis: Math.PI / 2, unbreakable: false,
     },
-    breakForce: 1200,
+    breakForce: 1600,
     props: [
       { key: 'frequency', label: 'Spring stiffness', kind: 'range', min: 0.5, max: 15, step: 0.5, unit: 'Hz' },
       { key: 'damping', label: 'Damping', kind: 'range', min: 0, max: 1.5, step: 0.05 },
@@ -137,7 +137,7 @@ export const CONNECTOR_TYPES = {
     label: 'Rope',
     points: 2,
     defaults: { length: 2 },
-    breakForce: 700,
+    breakForce: 1000,
     limits: { length: [0.1, 60] },
     props: [
       { key: 'length', label: 'Length', kind: 'range', min: 0.1, max: 60, step: 0.1, unit: 'm' },
@@ -148,7 +148,7 @@ export const CONNECTOR_TYPES = {
     label: 'Spring',
     points: 2,
     defaults: { length: 1, frequency: 3, damping: 0.25, unbreakable: false },
-    breakForce: 900,
+    breakForce: 1200,
     limits: { length: [0.1, 30] },
     props: [
       { key: 'length', label: 'Rest length', kind: 'range', min: 0.1, max: 30, step: 0.05, unit: 'm' },

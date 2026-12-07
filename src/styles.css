@@ -411,6 +411,8 @@ button {
 .row .star { color: var(--gold); font-size: 18px; }
 .row .mini { width: 40px; height: 40px; border-radius: 10px; background: rgba(255, 255, 255, 0.08); flex: 0 0 auto; }
 .row .mini.danger { color: #ffb3b3; }
+.row .mini.armed { width: auto; padding: 0 12px; background: var(--danger); color: #fff; font-weight: 600; }
+.btn.armed { background: var(--danger); color: #fff; }
 
 .btn {
   height: 46px; padding: 0 18px; border-radius: 12px; background: rgba(255, 255, 255, 0.1); font-weight: 700;

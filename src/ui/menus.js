@@ -8,6 +8,28 @@ import { EXAMPLES } from '../data/examples.js';
 import { fileNameFor, FILE_EXTENSION, APP_NAME, APP_VERSION } from '../io/format.js';
 import { exportFile, pickFile, copyText } from '../io/files.js';
 
+/**
+ * Two-tap confirmation for destructive buttons. Native confirm() dialogs are
+ * blocked in embedded and sandboxed browsers, and look out of place on phones.
+ * The first tap arms the button; a second tap within 3 s runs the action.
+ */
+function confirmTap(btn, armedLabel, action) {
+  if (btn.classList.contains('armed')) {
+    clearTimeout(btn._disarm);
+    btn.classList.remove('armed');
+    btn.textContent = btn._label;
+    action();
+    return;
+  }
+  btn._label = btn.textContent;
+  btn.textContent = armedLabel;
+  btn.classList.add('armed');
+  btn._disarm = setTimeout(() => {
+    btn.classList.remove('armed');
+    btn.textContent = btn._label;
+  }, 3000);
+}
+
 const menuBtn = (title, sub, onclick, attrs = {}) => h('button', { class: 'menu-btn', onclick, ...attrs }, h('b', {}, title), h('span', {}, sub));
 
 export function openMenu(app, section = 'main') {
@@ -107,7 +129,12 @@ function saves(app) {
       h('button', { class: 'mini', 'aria-label': `Export ${s.name}`, title: 'Export', onclick: (e) => { e.stopPropagation(); const t = app.storage.loadSave(s.id); if (t) exportFile(t, fileNameFor(s.name), { preferShare: true }); } }, '⇪'),
       h('button', { class: 'mini danger', 'aria-label': `Delete ${s.name}`, title: 'Delete', onclick: (e) => {
         e.stopPropagation();
-        if (confirm(`Delete "${s.name}"?`)) { app.storage.deleteSave(s.id); if (app.meta.saveId === s.id) app.meta.saveId = null; saves(app); }
+        confirmTap(e.currentTarget, 'Delete?', () => {
+          app.storage.deleteSave(s.id);
+          if (app.meta.saveId === s.id) app.meta.saveId = null;
+          app.toast(`Deleted "${s.name}"`);
+          saves(app);
+        });
       } }, '🗑'),
     );
     row.style.cursor = 'pointer';
@@ -209,7 +236,7 @@ function settings(app) {
     row('stress', 'Show joint stress', 'Highlights connectors close to breaking'),
     row('haptics', 'Vibration'),
     row('battery', 'Battery saver', 'Renders at a lower resolution'),
-    h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: () => { if (confirm('Reset all challenge progress?')) { app.storage.set('progress', { completed: {} }); app.toast('Progress reset'); } } }, 'Reset progress')),
+    h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: (e) => confirmTap(e.currentTarget, 'Tap again to reset', () => { app.storage.set('progress', { completed: {} }); app.toast('Progress reset'); }) }, 'Reset progress')),
   ));
 }
 

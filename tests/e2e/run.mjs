@@ -310,6 +310,19 @@ async function main() {
     await page.tap('#modal header .icon-btn');
   });
 
+  await test('deleting a save takes two taps (no native dialogs)', async () => {
+    await page.tap('#btn-menu');
+    await page.tap('[data-menu="saves"]');
+    const del = '#modal .row .mini.danger';
+    await page.tap(del);
+    assert(await app(page, () => window.solarSandbox.storage.listSaves().length === 1), 'first tap only arms');
+    assert((await page.textContent(del)) === 'Delete?', 'button asks for confirmation');
+    await page.tap(del);
+    assert(await app(page, () => window.solarSandbox.storage.listSaves().length === 0), 'second tap deletes');
+    assert((await page.textContent('#modal')).includes('Nothing saved yet'), 'empty list shown');
+    await page.tap('#modal header .icon-btn');
+  });
+
   await test('challenge: rules block invalid builds, a valid one wins', async () => {
     await page.tap('#btn-menu');
     await page.tap('[data-menu="challenges"]');

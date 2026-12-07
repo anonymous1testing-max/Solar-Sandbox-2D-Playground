@@ -136,7 +136,7 @@ export function terrainFor(environmentId, challenge) {
   return polys;
 }
 
-function insideTerrain(x, y, polys, tol = 0.35) {
+export function insideTerrain(x, y, polys, tol = 0.35) {
   for (const poly of polys) {
     if (pointInPolygon(x, y, poly)) return true;
     // tolerance: also accept points just above the surface

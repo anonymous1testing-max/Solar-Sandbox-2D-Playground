@@ -1,0 +1,22 @@
+{
+  "name": "solar-sandbox-2d",
+  "version": "0.1.0",
+  "description": "Solar Sandbox 2D Playground: an original 2D physics construction sandbox. Created by WPCons-fan.",
+  "author": "WPCons-fan",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs --serve",
+    "test": "node --test \"tests/unit/*.test.mjs\"",
+    "test:e2e": "node scripts/build.mjs && node tests/e2e/run.mjs",
+    "test:all": "npm test && npm run test:e2e"
+  },
+  "dependencies": {
+    "planck": "1.5.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

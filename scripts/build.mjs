@@ -14,8 +14,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
 const serve = process.argv.includes('--serve');
 
+// The MIT License requires planck.js's notice in every copy, so the full text
+// goes into the bundle's banner.
+const planckLicense = (await readFile(path.join(root, 'node_modules/planck/LICENSE.txt'), 'utf8'))
+  .trim().replace(/\*\//g, '* /').split(/\r?\n/).map((l) => (' *  ' + l).trimEnd()).join('\n');
 const BANNER = '/*! Solar Sandbox 2D — created by WPCons-fan. Copyright (c) 2026 WPCons-fan. All rights reserved.\n'
-  + ' *  Includes planck.js (MIT License, Copyright (c) Erin Catto, Ali Shakiba). See THIRD_PARTY_LICENSES.md. */';
+  + ' *\n *  This build includes planck.js (https://github.com/piqnt/planck.js), used under the MIT License:\n *\n'
+  + planckLicense + '\n */';
 
 const options = {
   entryPoints: [path.join(root, 'src/main.js')],

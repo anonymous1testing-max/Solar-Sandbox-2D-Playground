@@ -6,6 +6,7 @@ import { PART_TYPES, CONNECTOR_TYPES, CHANNEL_LABELS } from '../data/partTypes.j
 import { MATERIALS } from '../data/materials.js';
 import { drawPart, drawJoint } from '../render/partArt.js';
 import { contraptionCost } from '../data/challenges.js';
+import { ICONS } from './icons.js';
 
 export function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
@@ -91,13 +92,19 @@ export class UI {
   build() {
     const app = this.app;
     this.topbar = h('header', { id: 'topbar', class: 'panel' },
-      h('button', { id: 'btn-menu', class: 'icon-btn', 'aria-label': 'Menu', onclick: () => app.openMenu() }, '☰'),
+      // Play / pause: starts a test from the editor, pauses and resumes during one.
+      h('button', { id: 'btn-run', class: 'sketch-btn', 'aria-label': 'Test', title: 'Test (Space)', html: ICONS.play,
+        onclick: () => (app.mode === 'build' ? app.play() : app.togglePause()) }),
+      // Toolbox: shows or hides the parts tray; during a test it goes back to building.
+      h('button', { id: 'btn-tools', class: 'sketch-btn tilt', 'aria-label': 'Parts', title: 'Parts', html: ICONS.toolbox,
+        onclick: () => (app.mode === 'build' ? this.togglePalette() : app.stop()) }),
       h('button', { id: 'title', onclick: () => app.openMenu('project') },
         h('span', { id: 'title-name' }, 'Untitled'),
         h('span', { id: 'title-sub' }, '')),
       h('button', { id: 'btn-undo', class: 'icon-btn', 'aria-label': 'Undo', onclick: () => app.undo() }, '↶'),
       h('button', { id: 'btn-redo', class: 'icon-btn', 'aria-label': 'Redo', onclick: () => app.redo() }, '↷'),
-      h('button', { id: 'btn-play', 'aria-label': 'Test', onclick: () => (app.mode === 'build' ? app.play() : app.stop()) }, '▶ Test'),
+      h('button', { id: 'btn-menu', class: 'sketch-btn', 'aria-label': 'Menu and settings', title: 'Menu and settings', html: ICONS.gear,
+        onclick: () => app.openMenu() }),
     );
 
     this.goalbar = h('div', { id: 'goalbar', class: 'panel', hidden: true },
@@ -125,7 +132,6 @@ export class UI {
     this.sheet = h('section', { id: 'sheet', class: 'panel', hidden: true });
 
     this.hudTop = h('div', { id: 'hud-top', class: 'panel', hidden: true },
-      h('button', { id: 'btn-pause', class: 'icon-btn', title: 'Pause', 'aria-label': 'Pause', onclick: () => app.togglePause() }, '⏸'),
       h('button', { id: 'btn-slow', class: 'icon-btn', title: 'Slow motion', 'aria-label': 'Slow motion', onclick: () => app.toggleSlow() }, '½'),
       h('button', { id: 'btn-follow', class: 'icon-btn on', title: 'Follow camera', 'aria-label': 'Follow camera', onclick: () => app.setFollow(!app.follow) }, '◎'),
       h('button', { id: 'btn-stress', class: 'icon-btn', title: 'Show stress', 'aria-label': 'Show stress', onclick: () => app.toggleSetting('stress') }, '⚡'),
@@ -190,6 +196,27 @@ export class UI {
     this.topbar.querySelector('#title-sub').textContent = sub;
   }
 
+  /** Play icon while building; pause / resume icon while testing. */
+  refreshRun() {
+    const run = this.topbar.querySelector('#btn-run');
+    const build = this.app.mode === 'build';
+    const showPlay = build || this.app.paused;
+    const label = build ? 'Test' : this.app.paused ? 'Resume' : 'Pause';
+    if (run.dataset.state !== label) {
+      run.dataset.state = label;
+      run.innerHTML = showPlay ? ICONS.play : ICONS.pause;
+      run.setAttribute('aria-label', label);
+      run.title = build ? 'Test (Space)' : `${label} (P)`;
+    }
+  }
+
+  /** Show or hide the parts tray to see more of the world while building. */
+  togglePalette() {
+    this.paletteHidden = !this.paletteHidden;
+    this.refreshMode();
+    this.app.invalidate();
+  }
+
   refreshUndo() {
     this.topbar.querySelector('#btn-undo').disabled = !this.app.history.canUndo() || this.app.mode !== 'build';
     this.topbar.querySelector('#btn-redo').disabled = !this.app.history.canRedo() || this.app.mode !== 'build';
@@ -200,21 +227,23 @@ export class UI {
     this.sideTools.querySelector('#btn-snap').classList.toggle('on', !!s.snap);
     this.hudTop.querySelector('#btn-stress').classList.toggle('on', !!s.stress);
     this.hudTop.querySelector('#btn-follow').classList.toggle('on', !!this.app.follow);
-    this.hudTop.querySelector('#btn-pause').textContent = this.app.paused ? '▶' : '⏸';
+    this.refreshRun();
     this.hudTop.querySelector('#btn-slow').classList.toggle('on', this.app.timeScale < 1);
   }
 
   refreshMode() {
     const build = this.app.mode === 'build';
-    this.palette.hidden = !build;
     this.sideTools.hidden = !build;
     this.hudTop.hidden = build;
     this.hudTime.hidden = build;
     this.pad.hidden = build;
     this.result.hidden = true;
-    const play = this.topbar.querySelector('#btn-play');
-    play.textContent = build ? '▶ Test' : '■ Edit';
-    play.classList.toggle('stop', !build);
+    this.palette.hidden = !build || this.paletteHidden;
+    const tools = this.topbar.querySelector('#btn-tools');
+    tools.setAttribute('aria-label', build ? 'Parts' : 'Back to building');
+    tools.title = build ? 'Parts' : 'Back to building (Esc)';
+    tools.classList.toggle('on', build && !this.paletteHidden);
+    this.refreshRun();
     this.refreshUndo();
     this.refreshTool();
     this.refreshSheet();

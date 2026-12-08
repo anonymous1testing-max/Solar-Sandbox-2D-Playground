@@ -19,7 +19,7 @@ All code, graphics (procedurally drawn on canvas) and sound effects (synthesized
 | Connectors | Hinge, motor, bolt (rigid or breakable), shock axle (suspension + drive), rope, spring. Each can be pinned to the background. |
 | Materials | Wood, steel, rubber, foam, ice, glass, each with its own density, friction, bounce and strength. Ice and glass shatter. |
 | Physics | Box2D-compatible rigid-body physics via planck.js at a fixed 120 Hz. Gravity per world, friction, restitution, motors, thrusters, suspension, breakable connectors, shattering parts. Rigid bolts merge into compound bodies for stable large builds. |
-| Worlds | Green Meadow, Dusty Canyon, Lunar Highlands (1.62 m/s²), Red Dunes (Mars, 3.71 m/s²), Orbital Lab (zero gravity), Workshop. |
+| Worlds | Sketchbook (a lined notebook page with pencil-hatched ground, the default for new sandboxes), Green Meadow, Dusty Canyon, Lunar Highlands (1.62 m/s²), Red Dunes (Mars, 3.71 m/s²), Orbital Lab (zero gravity), Workshop. |
 | Challenges | First Drive, Mind the Gap, Hill Climber, Moon Hop, Crate Lift, Mars Express, Zero-G Docking. Each has build zones, budgets and part rules, and best times are recorded. |
 | Examples | Rover, Shock Buggy, Truss Bridge, Lunar Hopper, Swing Crane, Wrecking Chain, Crank Walker. |
 | Saving | Unlimited named saves with thumbnails, autosave, undo/redo, and export/import of `.solarbox` files (share sheet, download, clipboard). |
@@ -29,8 +29,8 @@ All code, graphics (procedurally drawn on canvas) and sound effects (synthesized
 
 1. Pick a part from the **Parts** tab at the bottom and tap the world to place it. Drag it to move it. Use the round handle to rotate it and the square handles to resize it. The property sheet changes its material and settings.
 2. Open the **Connect** tab and tap where two parts overlap to join them: a **hinge** to pivot, a **motor** to drive (tap the wheel's center), a **bolt** to fix, a **shock axle** for suspension. For **ropes** and **springs**, tap the two ends. Connecting a part to empty space pins it to the background.
-3. Press **▶ Test**. Use the on-screen pad (or the keyboard) to drive motors and fire thrusters on Controls 1–4. Drag parts with your finger to poke them. Press **■ Edit** to go back to building: your design is restored exactly.
-4. Use **☰ Menu** for challenges, examples, worlds, saves, export/import and settings.
+3. Press the **▶ play** button (top-left). It turns into **pause** during a test. Use the on-screen pad (or the keyboard) to drive motors and fire thrusters on Controls 1–4. Drag parts with your finger to poke them. Tap the **toolbox** next to it to go back to building: your design is restored exactly. While building, the toolbox shows or hides the parts tray.
+4. Use the **gear** (top-right) for challenges, examples, worlds, saves, export/import and settings.
 
 Keyboard (desktop): `Space` test/stop, `←/→` or `A/D` Control 1, `↑/↓` or `W/S` Control 2, `J/L` Control 3, `I/K` Control 4, `R` rotate (in test mode: restart), `P` pause, `F` fit view, `G` snap, `Ctrl+Z / Ctrl+Y` undo/redo, `Ctrl+D` duplicate, `Ctrl+A` select all, `Ctrl+S` save, `Delete` delete, arrows nudge.
 

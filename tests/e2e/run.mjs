@@ -81,6 +81,11 @@ async function pinch(cdp, page, center, d0, d1, steps = 8) {
 }
 
 const app = (page, fn, arg) => page.evaluate(fn, arg);
+// Start a test with the play button, or go back to building with the toolbox.
+async function toggleTest(page) {
+  const building = await page.evaluate(() => window.solarSandbox.mode === 'build');
+  await page.tap(building ? '#btn-run' : '#btn-tools');
+}
 const worldToScreen = (page, x, y) => app(page, ([x, y]) => window.solarSandbox.camera.worldToScreen(x, y), [x, y]);
 
 async function main() {
@@ -228,7 +233,7 @@ async function main() {
 
   await test('test mode: the car drives with the on-screen pad and Edit restores it', async () => {
     const design = await app(page, () => JSON.stringify(window.solarSandbox.contraption.toJSON()));
-    await page.tap('#btn-play');
+    await toggleTest(page);
     assert(await app(page, () => window.solarSandbox.mode === 'test'), 'in test mode');
     assert((await page.locator('.pad-btn').count()) === 2, 'pad shows ◀ ▶ for control 1');
     await page.waitForTimeout(600); // settle
@@ -240,13 +245,13 @@ async function main() {
     await touch(cdp, 'touchEnd', []);
     const x1 = await app(page, () => window.solarSandbox.sim.contraptionCenter().x);
     assert(x1 > x0 + 3, `car drove ${x0} -> ${x1}`);
-    await page.tap('#btn-play');
+    await toggleTest(page);
     assert(await app(page, () => window.solarSandbox.mode === 'build'));
     assert(design === (await app(page, () => JSON.stringify(window.solarSandbox.contraption.toJSON()))), 'design unchanged after test');
   });
 
   await test('drag parts with a finger during a test', async () => {
-    await page.tap('#btn-play');
+    await toggleTest(page);
     await app(page, () => window.solarSandbox.setFollow(false));
     await page.waitForTimeout(2000); // let the car land and settle
     const beam = await app(page, () => { const s = window.solarSandbox.sim; const id = s.contraption.parts.find((p) => p.type === 'beam').id; return s.partPose(id); });
@@ -257,7 +262,7 @@ async function main() {
     const lifted = await app(page, () => { const s = window.solarSandbox.sim; const id = s.contraption.parts.find((p) => p.type === 'beam').id; return s.partPose(id).y; });
     await touch(cdp, 'touchEnd', []);
     assert(lifted > beam.y + 1.5, `beam lifted ${beam.y} -> ${lifted}`);
-    await page.tap('#btn-play');
+    await toggleTest(page);
   });
 
   await test('save, list and reload a creation', async () => {
@@ -329,7 +334,7 @@ async function main() {
     await page.screenshot({ path: path.join(out, '05-challenges.png') });
     await page.tap('[data-challenge="first-drive"]');
     assert(await app(page, () => window.solarSandbox.challenge?.id === 'first-drive'));
-    await page.tap('#btn-play');
+    await toggleTest(page);
     assert(await app(page, () => window.solarSandbox.mode === 'build'), 'empty build refused');
     // build the rover design inside the challenge, plus one part that breaks a rule
     await app(page, () => {
@@ -343,11 +348,11 @@ async function main() {
       a.contraption.addPart('block', 30, 1); // outside the build zone
       a.commit(before);
     });
-    await page.tap('#btn-play');
+    await toggleTest(page);
     assert(await app(page, () => window.solarSandbox.mode === 'build' && window.solarSandbox.invalidParts.size === 1), 'out-of-zone part flagged');
     await page.screenshot({ path: path.join(out, '06-rule-violation.png') });
     await app(page, () => { const a = window.solarSandbox; const before = a.contraption.toJSON(); a.contraption.removeParts([a.contraption.parts[3].id]); a.commit(before); });
-    await page.tap('#btn-play');
+    await toggleTest(page);
     assert(await app(page, () => window.solarSandbox.mode === 'test'), 'valid build runs');
     await page.keyboard.down('ArrowRight');
     await page.waitForFunction(() => window.solarSandbox.goal?.status === 'success', null, { timeout: 30000 });
@@ -362,7 +367,7 @@ async function main() {
     const ids = await app(page, () => ['rover', 'buggy', 'bridge', 'hopper', 'crane', 'chain', 'walker']);
     for (const id of ids) {
       await app(page, (i) => window.solarSandbox.loadExample(i), id);
-      await page.tap('#btn-play');
+      await toggleTest(page);
       await page.keyboard.down('ArrowRight');
       await page.keyboard.down('ArrowUp');
       await page.waitForTimeout(700);
@@ -370,13 +375,13 @@ async function main() {
       await page.keyboard.up('ArrowUp');
       if (id === 'chain' || id === 'hopper' || id === 'bridge') await page.screenshot({ path: path.join(out, `08-example-${id}.png`) });
       assert(await app(page, () => window.solarSandbox.sim.isFinite()), `${id} finite`);
-      await page.tap('#btn-play');
+      await toggleTest(page);
     }
   });
 
   await test('frame rate stays smooth with the 40-link chain example', async () => {
     await app(page, () => window.solarSandbox.loadExample('chain'));
-    await page.tap('#btn-play');
+    await toggleTest(page);
     const fps = await page.evaluate(() => new Promise((resolve) => {
       let n = 0;
       const t0 = performance.now();
@@ -385,7 +390,7 @@ async function main() {
     }));
     console.log(`      (headless CPU fps: ${fps.toFixed(1)})`);
     assert(fps > 25, `fps ${fps}`);
-    await page.tap('#btn-play');
+    await toggleTest(page);
   });
 
   await test('landscape layout fits (832x384)', async () => {
@@ -420,6 +425,37 @@ async function main() {
     await page.waitForFunction(() => !!window.solarSandbox);
     const s = await app(page, () => ({ name: window.solarSandbox.meta.name, n: window.solarSandbox.contraption.parts.length }));
     assert(s.name === 'Shock Buggy' && s.n === 5, JSON.stringify(s));
+  });
+
+  await test('sketch toolbar: play/pause, toolbox tray toggle, Sketchbook world', async () => {
+    await app(page, () => window.solarSandbox.newSandbox());
+    assert(await app(page, () => window.solarSandbox.meta.environment === 'sketchbook'), 'new sandboxes open in the Sketchbook');
+    await app(page, () => window.solarSandbox.loadExample('rover'));
+    await app(page, () => window.solarSandbox.setEnvironment('sketchbook'));
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: path.join(out, '13-sketchbook.png') });
+    // Toolbox hides and shows the parts tray while building.
+    await page.tap('#btn-tools');
+    assert(await app(page, () => document.getElementById('palette').hidden), 'tray hidden');
+    await page.tap('#btn-tools');
+    assert(await app(page, () => !document.getElementById('palette').hidden), 'tray shown again');
+    // Play starts a test; the same button then pauses and resumes it.
+    await page.tap('#btn-run');
+    assert(await app(page, () => window.solarSandbox.mode === 'test'), 'test started');
+    assert((await page.getAttribute('#btn-run', 'aria-label')) === 'Pause');
+    await page.tap('#btn-run');
+    assert(await app(page, () => window.solarSandbox.paused), 'paused');
+    const t0 = await app(page, () => window.solarSandbox.sim.time);
+    await page.waitForTimeout(300);
+    assert((await app(page, () => window.solarSandbox.sim.time)) === t0, 'time frozen while paused');
+    assert((await page.getAttribute('#btn-run', 'aria-label')) === 'Resume');
+    await page.tap('#btn-run');
+    await page.waitForTimeout(300);
+    assert((await app(page, () => window.solarSandbox.sim.time)) > t0, 'resumed');
+    await page.screenshot({ path: path.join(out, '14-sketchbook-test.png') });
+    // During a test the toolbox goes back to building.
+    await page.tap('#btn-tools');
+    assert(await app(page, () => window.solarSandbox.mode === 'build'), 'back to building');
   });
 
   await test('no console errors', async () => {

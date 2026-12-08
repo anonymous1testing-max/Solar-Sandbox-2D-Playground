@@ -288,7 +288,7 @@ export class App {
     this.invalidate();
   }
 
-  newSandbox(environment = 'meadow') {
+  newSandbox(environment = 'sketchbook') {
     this.loadScene(new Contraption(), { name: 'Untitled contraption', environment, challenge: null });
     this.toast(`New sandbox: ${getEnvironment(environment).label}`);
   }

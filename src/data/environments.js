@@ -54,6 +54,13 @@ function marsHeight(x) {
   return y + edgeWalls(x, -90, 260);
 }
 
+function sketchHeight(x) {
+  // Flat page in the middle, lazy doodled hills further out.
+  let y = 1.5 * Math.sin(x * 0.065 + 0.8) + 0.55 * Math.sin(x * 0.21);
+  y *= smoothstep(10, 28, Math.abs(x));
+  return y + edgeWalls(x, -120, 180);
+}
+
 function canyonHeight(x) {
   if (x < -7) return edgeWalls(x, -80, 120);
   if (x > 7) return edgeWalls(x, -80, 120);
@@ -61,6 +68,24 @@ function canyonHeight(x) {
 }
 
 export const ENVIRONMENTS = {
+  sketchbook: {
+    id: 'sketchbook',
+    label: 'Sketchbook',
+    planet: 'Earth',
+    gravity: 9.8,
+    friction: 0.9,
+    // Drawn as a lined notebook page with pencil-hatched ground (background.js).
+    sketch: true,
+    sky: ['#fbf7ec', '#f1e9d6'],
+    ground: { fill: '#efe3c8', top: '#7cc36a', edge: '#37342f' },
+    hills: null,
+    stars: false,
+    sun: { x: 0.66, y: 0.1, r: 24, color: '#ffd34d' },
+    spawn: { x: 0, y: 3 },
+    killY: -70,
+    terrain: () => [heightfieldPolygon(-120, 180, 1, sketchHeight)],
+    groundAt: sketchHeight,
+  },
   meadow: {
     id: 'meadow',
     label: 'Green Meadow',

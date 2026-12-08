@@ -39,7 +39,7 @@ Solar Sandbox 2D by WPCons-fan. This document explains how the game is put toget
 
 `new Simulation({ contraption, environment, challenge, settings })` builds the world:
 
-1. **Terrain.** The world's terrain polygons plus any challenge `extraTerrain` become static fixtures.
+1. **Terrain.** The world's terrain polygons plus any challenge `extraTerrain` become static fixtures. **Endless worlds** (`env.endless`: Sketchbook, Meadow, Moon, Mars) instead stream their ground from `env.groundAt`: 32 m chain chunks are added ahead of every moving part and object and dropped far behind (`streamTerrain`). Each chunk's ghost vertices reach into its neighbours, so wheels roll over the joins without a bump. The renderer likewise samples one ground polygon just past the edges of the view each frame, so the drawn ground has no seams.
 2. **Bodies.** Parts joined by a *rigid* Bolt are merged with union-find into one compound body, one fixture per part. This is far more stable than chains of weld joints. A rigid bolt to the background (or a part marked *Fixed*) makes its whole group static. Mass comes from material density × area.
 3. **Collision filtering.** Categories are TERRAIN, PART, PART_SELF, OBJECT and DEBRIS. A player's own parts pass through each other unless *Collides with own parts* is on, so overlapping designs don't explode on start.
 4. **Connectors** map to Box2D joints:

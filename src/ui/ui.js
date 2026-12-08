@@ -91,19 +91,17 @@ export class UI {
   // ---------------------------------------------------------------- construction
   build() {
     const app = this.app;
-    this.topbar = h('header', { id: 'topbar', class: 'panel' },
+    this.topbar = h('header', { id: 'topbar' },
       // Play / pause: starts a test from the editor, pauses and resumes during one.
-      h('button', { id: 'btn-run', class: 'sketch-btn', 'aria-label': 'Test', title: 'Test (Space)', html: ICONS.play,
+      h('button', { id: 'btn-run', class: 'float-btn', 'aria-label': 'Test', title: 'Test (Space)', html: ICONS.play,
         onclick: () => (app.mode === 'build' ? app.play() : app.togglePause()) }),
       // Toolbox: shows or hides the parts tray; during a test it goes back to building.
-      h('button', { id: 'btn-tools', class: 'sketch-btn tilt', 'aria-label': 'Parts', title: 'Parts', html: ICONS.toolbox,
+      h('button', { id: 'btn-tools', class: 'float-btn', 'aria-label': 'Parts', title: 'Parts', html: ICONS.toolbox,
         onclick: () => (app.mode === 'build' ? this.togglePalette() : app.stop()) }),
       h('button', { id: 'title', onclick: () => app.openMenu('project') },
         h('span', { id: 'title-name' }, 'Untitled'),
         h('span', { id: 'title-sub' }, '')),
-      h('button', { id: 'btn-undo', class: 'icon-btn', 'aria-label': 'Undo', onclick: () => app.undo() }, '↶'),
-      h('button', { id: 'btn-redo', class: 'icon-btn', 'aria-label': 'Redo', onclick: () => app.redo() }, '↷'),
-      h('button', { id: 'btn-menu', class: 'sketch-btn', 'aria-label': 'Menu and settings', title: 'Menu and settings', html: ICONS.gear,
+      h('button', { id: 'btn-menu', class: 'float-btn', 'aria-label': 'Menu and settings', title: 'Menu and settings', html: ICONS.gear,
         onclick: () => app.openMenu() }),
     );
 
@@ -112,10 +110,12 @@ export class UI {
       h('span', { id: 'goal-progress' }, h('i')),
       h('span', { id: 'goal-budget' }, ''));
 
-    this.sideTools = h('div', { id: 'side-tools', class: 'panel' },
-      h('button', { id: 'btn-snap', class: 'icon-btn', title: 'Snap to grid', 'aria-label': 'Snap to grid', onclick: () => app.toggleSetting('snap') }, '⌗'),
-      h('button', { id: 'btn-fit', class: 'icon-btn', title: 'Zoom to fit', 'aria-label': 'Zoom to fit', onclick: () => app.fitView() }, '⤢'),
-      h('button', { id: 'btn-selall', class: 'icon-btn', title: 'Select everything', 'aria-label': 'Select everything', onclick: () => app.editor.selectAll() }, '⬚'),
+    this.sideTools = h('div', { id: 'side-tools' },
+      h('button', { id: 'btn-undo', class: 'float-btn small', title: 'Undo', 'aria-label': 'Undo', html: ICONS.undo, onclick: () => app.undo() }),
+      h('button', { id: 'btn-redo', class: 'float-btn small', title: 'Redo', 'aria-label': 'Redo', html: ICONS.redo, onclick: () => app.redo() }),
+      h('button', { id: 'btn-snap', class: 'float-btn small', title: 'Snap to grid', 'aria-label': 'Snap to grid', onclick: () => app.toggleSetting('snap') }, '⌗'),
+      h('button', { id: 'btn-fit', class: 'float-btn small', title: 'Zoom to fit', 'aria-label': 'Zoom to fit', onclick: () => app.fitView() }, '⤢'),
+      h('button', { id: 'btn-selall', class: 'float-btn small', title: 'Select everything', 'aria-label': 'Select everything', onclick: () => app.editor.selectAll() }, '⬚'),
     );
 
     this.paletteItems = h('div', { class: 'items' });
@@ -131,11 +131,11 @@ export class UI {
 
     this.sheet = h('section', { id: 'sheet', class: 'panel', hidden: true });
 
-    this.hudTop = h('div', { id: 'hud-top', class: 'panel', hidden: true },
-      h('button', { id: 'btn-slow', class: 'icon-btn', title: 'Slow motion', 'aria-label': 'Slow motion', onclick: () => app.toggleSlow() }, '½'),
-      h('button', { id: 'btn-follow', class: 'icon-btn on', title: 'Follow camera', 'aria-label': 'Follow camera', onclick: () => app.setFollow(!app.follow) }, '◎'),
-      h('button', { id: 'btn-stress', class: 'icon-btn', title: 'Show stress', 'aria-label': 'Show stress', onclick: () => app.toggleSetting('stress') }, '⚡'),
-      h('button', { id: 'btn-restart', class: 'icon-btn', title: 'Restart', 'aria-label': 'Restart', onclick: () => app.restart() }, '⟲'),
+    this.hudTop = h('div', { id: 'hud-top', hidden: true },
+      h('button', { id: 'btn-slow', class: 'float-btn small', title: 'Slow motion', 'aria-label': 'Slow motion', onclick: () => app.toggleSlow() }, '½'),
+      h('button', { id: 'btn-follow', class: 'float-btn small on', title: 'Follow camera', 'aria-label': 'Follow camera', onclick: () => app.setFollow(!app.follow) }, '◎'),
+      h('button', { id: 'btn-stress', class: 'float-btn small', title: 'Show stress', 'aria-label': 'Show stress', onclick: () => app.toggleSetting('stress') }, '⚡'),
+      h('button', { id: 'btn-restart', class: 'float-btn small', title: 'Restart', 'aria-label': 'Restart', onclick: () => app.restart() }, '⟲'),
     );
     this.hudTime = h('div', { id: 'hud-time', hidden: true }, '0.0 s');
     this.pad = h('div', { id: 'pad', hidden: true });
@@ -218,8 +218,8 @@ export class UI {
   }
 
   refreshUndo() {
-    this.topbar.querySelector('#btn-undo').disabled = !this.app.history.canUndo() || this.app.mode !== 'build';
-    this.topbar.querySelector('#btn-redo').disabled = !this.app.history.canRedo() || this.app.mode !== 'build';
+    this.sideTools.querySelector('#btn-undo').disabled = !this.app.history.canUndo() || this.app.mode !== 'build';
+    this.sideTools.querySelector('#btn-redo').disabled = !this.app.history.canRedo() || this.app.mode !== 'build';
   }
 
   refreshToggles() {

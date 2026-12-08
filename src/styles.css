@@ -72,11 +72,10 @@ button {
   top: calc(var(--safe-t) + 6px);
   left: calc(var(--safe-l) + 6px);
   right: calc(var(--safe-r) + 6px);
-  height: 52px;
+  height: 58px;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 4px;
+  gap: 8px;
   z-index: 5;
 }
 
@@ -104,26 +103,36 @@ button {
 #title-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #title-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* Hand-drawn "paper card" buttons for play/pause, toolbox and menu (icons in ui/icons.js). */
-.sketch-btn {
-  width: var(--tap);
-  height: var(--tap);
-  min-width: var(--tap);
+/* Floating clear buttons with glossy icons (icons in ui/icons.js). No bar behind them. */
+#topbar { pointer-events: none; }
+#topbar > * { pointer-events: auto; }
+.float-btn {
+  width: 56px;
+  height: 56px;
+  min-width: 56px;
   display: grid;
   place-items: center;
-  background: #fbf7ec;
-  border: 1.6px solid #2f2c28;
-  border-radius: 13px 10px 14px 11px / 11px 14px 10px 13px;
-  box-shadow: 2px 3px 0 rgba(0, 0, 0, 0.45);
-  transform: rotate(1.2deg);
-  transition: transform 0.08s ease, box-shadow 0.08s ease;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12), 0 3px 10px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  color: #fff;
+  font-size: 21px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7), 0 0 1px #000;
+  transition: transform 0.08s ease, background 0.12s ease;
 }
-.sketch-btn.tilt { transform: rotate(-1.8deg); }
-.sketch-btn svg { display: block; pointer-events: none; }
-.sketch-btn:active { transform: translate(2px, 3px); box-shadow: 0 0 0 rgba(0, 0, 0, 0.45); }
-.sketch-btn.on { background: #fff1b8; }
-#btn-menu { margin-left: 2px; }
-@media (prefers-reduced-motion: reduce) { .sketch-btn { transition: none; } }
+.float-btn.small { width: 46px; height: 46px; min-width: 46px; border-radius: 14px; }
+.float-btn.small svg { width: 28px; height: 28px; }
+.float-btn svg { display: block; pointer-events: none; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.25)); }
+.float-btn:active { transform: scale(0.93); background: rgba(255, 255, 255, 0.32); }
+.float-btn.on { background: rgba(255, 210, 90, 0.38); border-color: rgba(255, 226, 140, 0.95); }
+.float-btn:disabled { opacity: 0.35; }
+#btn-menu { margin-left: auto; }
+#title { text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75), 0 0 2px rgba(0, 0, 0, 0.6); padding: 0 6px; }
+#title-sub { color: rgba(255, 255, 255, 0.85); }
+@media (prefers-reduced-motion: reduce) { .float-btn { transition: none; } }
 
 /* ---------------------------------------------------------------- goal bar */
 #goalbar {
@@ -150,14 +159,12 @@ button {
 #side-tools {
   position: absolute;
   right: calc(var(--safe-r) + 8px);
-  top: calc(var(--safe-t) + 104px);
+  top: calc(var(--safe-t) + 74px);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 4px;
+  gap: 8px;
   z-index: 4;
 }
-#side-tools .icon-btn { width: 42px; height: 42px; min-width: 42px; font-size: 19px; }
 
 /* ---------------------------------------------------------------- palette */
 #palette {
@@ -327,14 +334,12 @@ button {
 #hud-top {
   position: absolute;
   right: calc(var(--safe-r) + 8px);
-  top: calc(var(--safe-t) + 104px);
+  top: calc(var(--safe-t) + 74px);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 4px;
+  gap: 8px;
   z-index: 5;
 }
-#hud-top .icon-btn { width: 44px; height: 44px; min-width: 44px; font-size: 18px; }
 #hud-time { position: absolute; left: calc(var(--safe-l) + 12px); top: calc(var(--safe-t) + 66px); font: 600 13px ui-monospace, monospace; color: #fff; background: rgba(10, 14, 22, 0.72); padding: 3px 8px; border-radius: 8px; z-index: 4; pointer-events: none; }
 
 #pad {
@@ -470,8 +475,9 @@ textarea.text-input { height: 120px; padding: 10px 12px; resize: vertical; font:
     bottom: calc(var(--safe-b) + var(--palette-h) + 12px);
     max-height: none;
   }
-  #side-tools { top: calc(var(--safe-t) + 64px); right: auto; left: calc(var(--safe-l) + 8px); }
-  #hud-top { top: calc(var(--safe-t) + 64px); }
+  /* Short screens: the side columns become rows in the top strip, left of the gear. */
+  #side-tools, #hud-top { top: calc(var(--safe-t) + 11px); right: calc(var(--safe-r) + 76px); flex-direction: row; }
+  #title { max-width: 30vw; }
   #goalbar { top: calc(var(--safe-t) + 62px); }
   .pad-btn { width: 70px; height: 70px; }
   #modal .card { max-height: 96dvh; }

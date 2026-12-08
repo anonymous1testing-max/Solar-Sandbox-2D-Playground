@@ -228,3 +228,31 @@ test('used channels are reported for the control pad', () => {
     { channel: '2', kinds: ['thruster'] },
   ]);
 });
+
+test('endless worlds: ground streams in seamlessly and old chunks are dropped', async () => {
+  const { getEnvironment } = await import('../../src/data/environments.js');
+  for (const id of ['sketchbook', 'meadow']) {
+    const env = getEnvironment(id);
+    assert.ok(env.endless, `${id} is endless`);
+    for (const dir of [1, -1]) {
+      const sim = new Simulation({ contraption: getExample('rover').build(), environment: id });
+      sim.setInput('1', dir);
+      let minClear = Infinity, maxClear = -Infinity;
+      for (let t = 0; t < 90; t += 0.5) {
+        sim.run(0.5);
+        const c = sim.contraptionCenter();
+        const clear = c.y - env.groundAt(c.x);
+        minClear = Math.min(minClear, clear);
+        maxClear = Math.max(maxClear, clear);
+      }
+      const c = sim.contraptionCenter();
+      assert.ok(dir * c.x > 400, `${id}: drove far (${c.x.toFixed(0)} m), past where the old edge walls were`);
+      // Never sinks into the ground at chunk joins. On the Sketchbook (no ramps)
+      // the riding height also stays steady: no snagging or hopping at joins.
+      assert.ok(minClear > 0.6, `${id}: min clearance ${minClear.toFixed(2)}`);
+      if (id === 'sketchbook') assert.ok(maxClear < 1.6, `${id}: max clearance ${maxClear.toFixed(2)}`);
+      assert.ok(sim.chunks.size <= 14, `${id}: old chunks dropped (${sim.chunks.size} kept)`);
+      sim.destroy();
+    }
+  }
+});

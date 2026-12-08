@@ -16,6 +16,20 @@ export function heightfieldPolygon(x0, x1, step, heightAt, bottom = FLOOR) {
   return [{ x: x0, y: bottom }, { x: x1, y: bottom }, ...top.reverse()];
 }
 
+/** Span of the precomputed ground polygon for endless worlds (rule checks, tests). */
+export const ENDLESS_SPAN = [-400, 600];
+
+/**
+ * Ground for an endless world. The returned polygon covers ENDLESS_SPAN and is
+ * flagged `heightfield`, so the simulation streams the real ground in chunks
+ * from `groundAt` and the renderer draws it fresh for the visible area instead.
+ */
+export function endlessGround(heightAt) {
+  const poly = heightfieldPolygon(ENDLESS_SPAN[0], ENDLESS_SPAN[1], 1, heightAt);
+  poly.heightfield = true;
+  return poly;
+}
+
 export function rectPolygon(x0, y0, x1, y1) {
   return [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
 }
@@ -34,7 +48,7 @@ function meadowHeight(x) {
   // A launch ramp
   if (x > 70 && x < 82) y += (x - 70) * 0.35;
   if (x >= 82 && x < 84) y += 4.2 * (1 - (x - 82) / 2);
-  return y + edgeWalls(x, -90, 300);
+  return y;
 }
 
 function moonHeight(x) {
@@ -45,20 +59,20 @@ function moonHeight(x) {
     if (t < 1) y -= d * (1 - t * t);
     else if (t < 1.35) y += d * 0.35 * (1 - (t - 1) / 0.35); // crater rim
   }
-  return y + edgeWalls(x, -90, 200);
+  return y;
 }
 
 function marsHeight(x) {
   let y = 1.8 * Math.sin(x * 0.045 + 0.4) + 0.9 * Math.sin(x * 0.13) + 0.3 * Math.sin(x * 0.41);
   y *= smoothstep(12, 34, Math.abs(x));
-  return y + edgeWalls(x, -90, 260);
+  return y;
 }
 
 function sketchHeight(x) {
   // Flat page in the middle, lazy doodled hills further out.
   let y = 1.5 * Math.sin(x * 0.065 + 0.8) + 0.55 * Math.sin(x * 0.21);
   y *= smoothstep(10, 28, Math.abs(x));
-  return y + edgeWalls(x, -120, 180);
+  return y;
 }
 
 function canyonHeight(x) {
@@ -83,7 +97,8 @@ export const ENVIRONMENTS = {
     sun: { x: 0.66, y: 0.1, r: 24, color: '#ffd34d' },
     spawn: { x: 0, y: 3 },
     killY: -70,
-    terrain: () => [heightfieldPolygon(-120, 180, 1, sketchHeight)],
+    endless: true,
+    terrain: () => [endlessGround(sketchHeight)],
     groundAt: sketchHeight,
   },
   meadow: {
@@ -99,7 +114,8 @@ export const ENVIRONMENTS = {
     sun: { x: 0.8, y: 0.18, r: 34, color: '#fff3b0' },
     spawn: { x: 0, y: 3 },
     killY: -70,
-    terrain: () => [heightfieldPolygon(-90, 300, 1, meadowHeight)],
+    endless: true,
+    terrain: () => [endlessGround(meadowHeight)],
     groundAt: meadowHeight,
   },
   canyon: {
@@ -135,7 +151,8 @@ export const ENVIRONMENTS = {
     earth: { x: 0.78, y: 0.2, r: 30 },
     spawn: { x: 0, y: 3 },
     killY: -70,
-    terrain: () => [heightfieldPolygon(-90, 200, 1, moonHeight)],
+    endless: true,
+    terrain: () => [endlessGround(moonHeight)],
     groundAt: moonHeight,
   },
   mars: {
@@ -151,12 +168,14 @@ export const ENVIRONMENTS = {
     sun: { x: 0.7, y: 0.15, r: 18, color: '#fff7e8' },
     spawn: { x: 0, y: 3 },
     killY: -70,
+    endless: true,
     terrain: () => {
       const r = rng(7);
-      const polys = [heightfieldPolygon(-90, 260, 1, marsHeight)];
+      const polys = [endlessGround(marsHeight)];
       // Scattered boulders sitting on the surface
       for (const bx of [24, 47, 63, 101, 137, 170]) {
-        const s = 0.6 + r() * 0.9, gy = marsHeight(bx);
+        // Capped so every boulder can be climbed by a well-built rover.
+        const s = Math.min(0.6 + r() * 0.9, 1.05), gy = marsHeight(bx);
         polys.push([
           { x: bx - s, y: gy - 0.3 }, { x: bx + s, y: gy - 0.3 }, { x: bx + s * 0.7, y: gy + s * 0.9 },
           { x: bx - s * 0.2, y: gy + s * 1.2 }, { x: bx - s * 0.9, y: gy + s * 0.6 },

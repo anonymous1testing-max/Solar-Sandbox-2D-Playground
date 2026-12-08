@@ -81,6 +81,19 @@ async function pinch(cdp, page, center, d0, d1, steps = 8) {
 }
 
 const app = (page, fn, arg) => page.evaluate(fn, arg);
+// Visible floating buttons and the title must not overlap each other or leave the screen.
+async function assertNoOverlap(page, what) {
+  const rects = await page.evaluate(() => [...document.querySelectorAll('.float-btn, #title')]
+    .filter((el) => el.offsetParent !== null)
+    .map((el) => ({ id: el.id, ...el.getBoundingClientRect().toJSON() })));
+  const { w, h } = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+  for (const r of rects) assert(r.left >= -1 && r.top >= -1 && r.right <= w + 1 && r.bottom <= h + 1, `${what}: ${r.id} off screen`);
+  for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
+    const a = rects[i], b = rects[j];
+    const hit = a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+    assert(!hit, `${what}: ${a.id} overlaps ${b.id}`);
+  }
+}
 // Start a test with the play button, or go back to building with the toolbox.
 async function toggleTest(page) {
   const building = await page.evaluate(() => window.solarSandbox.mode === 'build');
@@ -404,8 +417,16 @@ async function main() {
     const boxes = await page.evaluate(() => ['topbar', 'palette', 'sheet'].map((id) => document.getElementById(id).getBoundingClientRect().toJSON()));
     for (const b of boxes) assert(b.bottom <= 384 + 1 && b.right <= 832 + 1, `inside viewport ${JSON.stringify(b)}`);
     assert(boxes[2].bottom <= boxes[1].top + 1, 'sheet sits above the palette');
+    await assertNoOverlap(page, 'landscape build');
     await page.screenshot({ path: path.join(out, '09-landscape.png') });
+    await toggleTest(page);
+    await page.waitForTimeout(300);
+    await assertNoOverlap(page, 'landscape test');
+    await page.screenshot({ path: path.join(out, '09b-landscape-test.png') });
+    await toggleTest(page);
     await page.setViewportSize({ width: 384, height: 832 });
+    await page.waitForTimeout(150);
+    await assertNoOverlap(page, 'portrait build');
   });
 
   await test('portrait property sheet + menu screenshots', async () => {

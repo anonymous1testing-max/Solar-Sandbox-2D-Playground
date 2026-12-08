@@ -37,6 +37,9 @@ const MASK = {
   DEBRIS: CATEGORY.TERRAIN,
 };
 
+/** Length in meters of one streamed ground chunk in endless worlds. */
+const CHUNK = 32;
+
 export const DEFAULT_SETTINGS = {
   breakable: true,
   breakMultiplier: 1,
@@ -115,7 +118,10 @@ export class Simulation {
     this.world = world;
     this.ground = world.createBody();
     this.terrain = terrainFor(this.env.id, this.challenge);
+    this.chunks = new Map();
     for (const poly of this.terrain) {
+      // Endless worlds stream their ground in chunks instead (streamTerrain).
+      if (poly.heightfield && this.env.endless) continue;
       this.ground.createFixture(new Chain(poly.map((v) => Vec2(v.x, v.y)), true), {
         friction: this.env.friction,
         restitution: 0.05,
@@ -127,6 +133,7 @@ export class Simulation {
     this.buildParts();
     this.buildJoints();
     this.buildObjects();
+    this.streamTerrain(true);
     world.on('post-solve', (contact, impulse) => this.onPostSolve(contact, impulse));
   }
 
@@ -336,7 +343,48 @@ export class Simulation {
     for (let i = 0; i < steps; i++) this.step(h);
   }
 
+  // ------------------------------------------------------------ endless ground
+  /**
+   * Endless worlds: keep ground chunks around everything that moves, and drop
+   * chunks far behind. Each chunk is an open chain whose ghost vertices reach
+   * into its neighbours, so wheels roll across chunk joins without a bump.
+   */
+  streamTerrain(force = false) {
+    if (!this.env.endless || (!force && this.stepCount % 15 !== 0)) return;
+    let lo = Infinity, hi = -Infinity;
+    const take = (x) => { if (Number.isFinite(x)) { lo = Math.min(lo, x); hi = Math.max(hi, x); } };
+    for (const rec of this.parts.values()) if (rec.alive) take(rec.body.getPosition().x);
+    for (const o of this.objects || []) for (const b of o.bodies) take(b.body.getPosition().x);
+    if (lo === Infinity) { lo = 0; hi = 0; }
+    const size = CHUNK, need0 = Math.floor((lo - 80) / size), need1 = Math.floor((hi + 80) / size);
+    for (let i = need0; i <= need1; i++) if (!this.chunks.has(i)) this.addChunk(i);
+    for (const [i, fixture] of this.chunks) {
+      if (i < need0 - 6 || i > need1 + 6) {
+        this.ground.destroyFixture(fixture);
+        this.chunks.delete(i);
+      }
+    }
+  }
+
+  addChunk(i) {
+    const at = this.env.groundAt;
+    const x0 = i * CHUNK, pts = [];
+    for (let k = 0; k <= CHUNK; k++) pts.push(Vec2(x0 + k, at(x0 + k)));
+    const chain = new Chain(pts, false);
+    chain.setPrevVertex(Vec2(x0 - 1, at(x0 - 1)));
+    chain.setNextVertex(Vec2(x0 + CHUNK + 1, at(x0 + CHUNK + 1)));
+    const fixture = this.ground.createFixture(chain, {
+      friction: this.env.friction,
+      restitution: 0.05,
+      filterCategoryBits: CATEGORY.TERRAIN,
+      filterMaskBits: MASK.TERRAIN,
+      userData: { kind: 'terrain' },
+    });
+    this.chunks.set(i, fixture);
+  }
+
   step(h) {
+    this.streamTerrain();
     this.applyControls();
     this.applyThrusters();
     this.world.step(h, this.settings.velocityIterations, this.settings.positionIterations);

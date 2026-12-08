@@ -19,11 +19,11 @@ All code, graphics (procedurally drawn on canvas) and sound effects (synthesized
 | Connectors | Hinge, motor, bolt (rigid or breakable), shock axle (suspension + drive), rope, spring. Each can be pinned to the background. |
 | Materials | Wood, steel, rubber, foam, ice, glass, each with its own density, friction, bounce and strength. Ice and glass shatter. |
 | Physics | Box2D-compatible rigid-body physics via planck.js at a fixed 120 Hz. Gravity per world, friction, restitution, motors, thrusters, suspension, breakable connectors, shattering parts. Rigid bolts merge into compound bodies for stable large builds. |
-| Worlds | Sketchbook (a lined notebook page with pencil-hatched ground, the default for new sandboxes), Green Meadow, Dusty Canyon, Lunar Highlands (1.62 m/s²), Red Dunes (Mars, 3.71 m/s²), Orbital Lab (zero gravity), Workshop. |
+| Worlds | Endless, seamless ground in Sketchbook, Meadow, Moon and Mars: drive as far as you like either way. Sketchbook (a lined notebook page with pencil-hatched ground) is the default for new sandboxes. Worlds: Green Meadow, Dusty Canyon, Lunar Highlands (1.62 m/s²), Red Dunes (Mars, 3.71 m/s²), Orbital Lab (zero gravity), Workshop. |
 | Challenges | First Drive, Mind the Gap, Hill Climber, Moon Hop, Crate Lift, Mars Express, Zero-G Docking. Each has build zones, budgets and part rules, and best times are recorded. |
 | Examples | Rover, Shock Buggy, Truss Bridge, Lunar Hopper, Swing Crane, Wrecking Chain, Crank Walker. |
 | Saving | Unlimited named saves with thumbnails, autosave, undo/redo, and export/import of `.solarbox` files (share sheet, download, clipboard). |
-| Mobile UI | Touch-first: tap to place, drag to move, handles to rotate and resize, pinch to zoom, two-finger pan, long-press to select a whole machine, an on-screen control pad while testing. Portrait and landscape layouts. Battery-saver mode. |
+| Mobile UI | Floating clear buttons with glossy icons (play/pause, toolbox, menu; undo, redo and view tools down the right side, or across the top in landscape). Touch-first: tap to place, drag to move, handles to rotate and resize, pinch to zoom, two-finger pan, long-press to select a whole machine, an on-screen control pad while testing. Portrait and landscape layouts. Battery-saver mode. |
 
 ### How to play
 

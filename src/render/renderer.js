@@ -6,6 +6,23 @@ import { drawPart, drawJoint, drawObjectBody, drawShard } from './partArt.js';
 import { Camera } from './camera.js';
 import { getEnvironment } from '../data/environments.js';
 import { terrainFor } from '../data/challenges.js';
+import { heightfieldPolygon } from '../data/environments.js';
+
+/**
+ * Endless worlds: replace the precomputed ground with one polygon sampled just
+ * past the edges of the view, so the ground is seamless however far you go.
+ * Samples land on whole meters (like the physics chunks) when zoomed in, and
+ * on coarser power-of-two steps when zoomed far out.
+ */
+function visibleTerrain(polys, env, view, px) {
+  if (!env.endless || !env.groundAt) return polys;
+  let step = 1;
+  while (step < px * 3 && step < 64) step *= 2;
+  const x0 = Math.floor(view.x0 / step) * step - step;
+  const x1 = Math.ceil(view.x1 / step) * step + step;
+  const ground = heightfieldPolygon(x0, x1, step, env.groundAt, Math.min(view.y0, -10) - 20);
+  return [ground, ...polys.filter((p) => !p.heightfield)];
+}
 import { toWorld } from '../core/math.js';
 
 /** Initial poses of challenge objects, for the build-mode preview. */
@@ -52,7 +69,7 @@ export class Renderer {
 
     cam.applyTo(ctx, dpr);
     if (s.mode === 'build' && s.showGrid) this.drawGrid(ctx, view, px, cam.zoom);
-    drawTerrain(ctx, s.terrain, env, px, view);
+    drawTerrain(ctx, visibleTerrain(s.terrain, env, view, px), env, px, view);
 
     const ch = s.challenge;
     if (ch) {

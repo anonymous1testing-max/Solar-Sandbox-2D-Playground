@@ -34,6 +34,10 @@ All code, graphics (procedurally drawn on canvas) and sound effects (synthesized
 
 Keyboard (desktop): `Space` test/stop, `←/→` or `A/D` Control 1, `↑/↓` or `W/S` Control 2, `J/L` Control 3, `I/K` Control 4, `R` rotate (in test mode: restart), `P` pause, `F` fit view, `G` snap, `Ctrl+Z / Ctrl+Y` undo/redo, `Ctrl+D` duplicate, `Ctrl+A` select all, `Ctrl+S` save, `Delete` delete, arrows nudge.
 
+## Also in this repository: Solar Sandbox: Space
+
+A second game, built from scratch: the real Solar System at true scale with accurate surface gravity, N-body orbits, lit 3D globes and walkable terrain. Build it with `npm run build:space` and open `dist/space.html`. See [space/README.md](space/README.md).
+
 ## Develop
 
 Requirements: Node.js 22 or newer and npm. (planck.js 1.5 asks for Node 24 in its metadata, but builds and tests run fine on 22.)

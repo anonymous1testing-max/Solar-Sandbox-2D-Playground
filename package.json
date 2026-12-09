@@ -11,7 +11,10 @@
     "dev": "node scripts/build.mjs --serve",
     "test": "node --test \"tests/unit/*.test.mjs\"",
     "test:e2e": "node scripts/build.mjs && node tests/e2e/run.mjs",
-    "test:all": "npm test && npm run test:e2e"
+    "test:all": "npm test && npm run test:e2e && npm run test:space && npm run test:space:e2e",
+    "build:space": "node scripts/build-space.mjs",
+    "test:space": "node --test \"space/tests/unit/*.test.mjs\"",
+    "test:space:e2e": "node scripts/build-space.mjs && node space/tests/e2e/run.mjs"
   },
   "dependencies": {
     "planck": "1.5.1"

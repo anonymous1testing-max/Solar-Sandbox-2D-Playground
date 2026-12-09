@@ -799,6 +799,133 @@ await test('close up, the ground shows rocks, soil layers, and grass and trees o
   }
 });
 
+await test('3D models: pick one in Create, tap to put it down, tap it for a size menu (the view stays put)', async (page) => {
+  await ev(page, () => {
+    const g = window.__space.game, e = g.sys.get('earth');
+    g.landOn(e); g.setWarp(0);
+    g.explorer.land(e, (2931265 + 80) / e.radius);
+    g.followExplorer(true);
+  });
+  await wait(page, 800);
+  await ev(page, () => { const g = window.__space.game; g.zoomTarget = null; g.camera.scale = g.camera.w / 120; });
+  await wait(page, 500);
+  await page.click('#nav-create');
+  await page.click('[data-template="model:house"]');
+  const hint = await page.textContent('#build-hint');
+  assert(/House/.test(hint), `hint: ${hint}`);
+  const at = await ev(page, () => { const g = window.__space.game, ex = g.explorer; return g.camera.toScreen(null, ex.px + ex.home.x, ex.py + ex.home.y); });
+  await page.touchscreen.tap(at[0] - 70, at[1] - 40);
+  await wait(page, 300);
+  assert(await ev(page, () => window.__space.game.models.length) === 1, 'a house was put down');
+  await page.click('#build-done');
+  // (It drops and bounces a little, as a toss does in Globe Playground.)
+  let m;
+  for (let i = 0; i < 40; i++) {
+    await wait(page, 250);
+    m = await ev(page, () => { const m = window.__space.game.models[0]; return { sc: m.screen, grounded: m.grounded, size: m.size, sub: m.sub, vy: m.vy }; });
+    if (m.grounded && Math.abs(m.vy) < 0.01) break;
+  }
+  assert(m.grounded && m.sc, `it landed on the ground: ${JSON.stringify(m)}`);
+  assert(Math.abs(m.size - 9) < 0.01, `real size at this zoom: ${m.size}`);
+  const cam0 = await ev(page, () => { const c = window.__space.game.camera; return [c.scale, c.ref?.id, window.__space.game.follow?.type ?? null]; });
+  await page.touchscreen.tap(m.sc.x, m.sc.y);
+  await wait(page, 300);
+  assert(await page.isVisible('#model-menu'), 'the menu opened');
+  const box = await page.$eval('#model-menu', (el) => el.getBoundingClientRect().toJSON());
+  assert(box.bottom <= m.sc.y + 4, `the menu sits over the model (${box.bottom} vs ${m.sc.y})`);
+  assert((await page.$$('#model-menu input')).length === 1, 'just one control: size');
+  await ev(page, () => { const i = document.getElementById('mm-size'); i.value = String(Math.log10(27)); i.dispatchEvent(new Event('input')); });
+  await wait(page, 800);
+  const after = await ev(page, () => { const g = window.__space.game, m = g.models[0]; return { size: m.size, cam: [g.camera.scale, g.camera.ref?.id, g.follow?.type ?? null] }; });
+  assert(Math.abs(after.size - 27) < 0.1, `resized to ${after.size}`);
+  assert(JSON.stringify(after.cam) === JSON.stringify(cam0), `the camera did not move: ${JSON.stringify(cam0)} → ${JSON.stringify(after.cam)}`);
+  await page.screenshot({ path: path.join(shots, 'model-menu.png') });
+  await page.click('#mm-close');
+  assert(!(await page.$('#model-menu')), 'closed');
+  // The size slider re-centres: slide it all the way up, close, tap again, and
+  // the thumb is back in the middle (at the new size) so it can grow more.
+  const thumb = () => ev(page, () => { const i = document.getElementById('mm-size'); return (+i.value - +i.min) / (+i.max - +i.min); });
+  const tapModel = async () => {
+    const sc = await ev(page, () => window.__space.game.models[0].screen);
+    await page.touchscreen.tap(sc.x, sc.y);
+    await wait(page, 300);
+  };
+  await tapModel();
+  assert(Math.abs((await thumb()) - 0.5) < 0.01, `the slider opens in the middle: ${await thumb()}`);
+  await ev(page, () => { const i = document.getElementById('mm-size'); i.value = i.max; i.dispatchEvent(new Event('input')); });
+  const big = await ev(page, () => window.__space.game.models[0].size);
+  assert(Math.abs(big / 2700 - 1) < 0.01, `slid to the end: 100× bigger (${big})`);
+  await page.click('#mm-close');
+  // (2.7 km tall now: zoom out to see it, as you would.)
+  const zoom0 = await ev(page, () => window.__space.game.camera.scale);
+  await ev(page, () => { const g = window.__space.game; g.camera.scale = g.camera.w / 12000; g.zoomTarget = null; });
+  await wait(page, 600);
+  await tapModel();
+  // (It starts at the new size, with 100× smaller at the left end; the right end stops at the 200 km limit.)
+  const re = await ev(page, () => { const i = document.getElementById('mm-size'), m = window.__space.game.models[0]; return { v: +i.value, min: +i.min, size: Math.log10(m.size) }; });
+  assert(Math.abs(re.v - re.size) < 0.002 && Math.abs(re.min - (re.size - 2)) < 0.002, `re-centred on the new size after reopening: ${JSON.stringify(re)}`);
+  await ev(page, () => { const i = document.getElementById('mm-size'); i.value = String(Math.log10(27)); i.dispatchEvent(new Event('input')); });
+  await page.click('#mm-close');
+  await ev(page, (z) => { const g = window.__space.game; g.camera.scale = z; g.zoomTarget = null; }, zoom0);
+  await wait(page, 600);
+  // Drag it along the ground, then flick it up: it flies, falls and lands again.
+  const m0 = await ev(page, () => { const m = window.__space.game.models[0]; return { s: m.s, sc: m.screen }; });
+  const [x, y] = [m0.sc.x, m0.sc.y];
+  const steps = [['pointerdown', 1, x, y, 20]];
+  for (let i = 1; i <= 10; i++) steps.push(['pointermove', 1, x - i * 6, y, 16]);
+  await touch(page, steps);
+  const mid = await ev(page, () => { const m = window.__space.game.models[0]; return { s: m.s, held: m.held }; });
+  assert(mid.held && Math.abs(mid.s - m0.s) > 10, `follows the finger: ${JSON.stringify(mid)} from ${m0.s}`);
+  const fl = [];
+  for (let i = 1; i <= 6; i++) fl.push(['pointermove', 1, x - 60 + i * 0.5, y - i * 1.2, 16]);
+  fl.push(['pointerup', 1, x - 57, y - 7.2, 0]);
+  await touch(page, fl);
+  const thrown = await ev(page, () => { const m = window.__space.game.models[0]; return { held: m.held, vy: m.vy, vs: m.vs }; });
+  assert(!thrown.held && thrown.vy > 3 && thrown.vy < 60, `flicked upward: ${JSON.stringify(thrown)}`);
+  assert(!(await page.$('#model-menu')), 'a drag does not open the menu');
+  await page.waitForFunction(() => window.__space.game.models[0].grounded, null, { timeout: 12000 }).catch(() => {});
+  const landed = await ev(page, () => { const m = window.__space.game.models[0]; return { g: m.grounded, y: m.y, vy: m.vy, vs: m.vs, s: m.s, sub: m.sub, t: window.__space.game.sys.t, w: window.__space.game.warp }; });
+  assert(landed.g, `it came down and landed: ${JSON.stringify(landed)}`);
+  const cam2 = await ev(page, () => { const c = window.__space.game.camera; return [c.scale, c.ref?.id, window.__space.game.follow?.type ?? null]; });
+  assert(JSON.stringify(cam2) === JSON.stringify(cam0), `dragging a model never moves the camera: ${JSON.stringify(cam2)}`);
+});
+
+await test('a model thrown hard digs a crater (Globe Playground impact): dust, a message, and the ground goes down', async (page) => {
+  await page.click('#nav-view');
+  assert(await page.$('#opt-sound'), 'an Impact sounds switch in View');
+  await page.keyboard.press('Escape');
+  await ev(page, () => {
+    const g = window.__space.game, e = g.sys.get('earth');
+    for (const s of document.querySelectorAll('.sheet .close, #sheet-close')) s.click?.();
+    g.landOn(e); g.setWarp(0);
+    g.explorer.land(e, (2931265 + 400) / e.radius);
+    g.followExplorer(true);
+    g.zoomTarget = null; g.camera.scale = g.camera.w / 200;
+  });
+  await wait(page, 500);
+  const before = await ev(page, () => {
+    const g = window.__space.game, ex = g.explorer;
+    const [sx, sy] = g.camera.toScreen(ex.home, ex.px, ex.py);
+    window.__impact = '';
+    g.on((t, d) => { if (t === 'toast' && /impact/.test(d.text)) window.__impact = d.text; });
+    const m = g.addModel('house', sx - 90, sy - 150);
+    m.scale = 30 / m.meta.size; m.y += 40; m.vy = -45;
+    const surf = g.explorer.home;
+    return { s: m.s, dents: (surf.dents || []).length };
+  });
+  let r;
+  for (let i = 0; i < 40; i++) {
+    await wait(page, 250);
+    r = await ev(page, () => { const g = window.__space.game; return { dents: (g.explorer.home.dents || []).length, p: g.impactFx.p.length, toast: window.__impact, shown: document.getElementById('toasts').textContent }; });
+    if (r.dents > before.dents && r.p) break;
+  }
+  assert(r.dents === before.dents + 1, `a crater: ${JSON.stringify(r)}`);
+  assert(r.p > 50, 'a dust cloud');
+  assert(/House impact: .* TNT · crater \d+ m/.test(r.toast), `impact: ${r.toast}`);
+  assert(!r.shown, 'no pop-up (pop-ups were turned off at your request)');
+  await page.screenshot({ path: path.join(shots, 'impact-crater.png') });
+});
+
 await test('save, reset and load', async (page) => {
   await ev(page, () => { const g = window.__space.game; g.sys.remove(g.sys.get('pluto')); });
   await page.click('#btn-menu');
@@ -811,6 +938,34 @@ await test('save, reset and load', async (page) => {
   await page.click('#load-1');
   const n2 = await ev(page, () => window.__space.game.sys.bodies.length);
   assert(n2 === 19, `loaded ${n2}`);
+});
+
+await test('zoom buttons at the right middle: tap for a step, hold to keep zooming', async (page) => {
+  await ev(page, () => window.__space.game.followExplorer(true));
+  await wait(page, 1200);
+  const box = (sel) => page.$eval(sel, (e) => e.getBoundingClientRect().toJSON());
+  const z = await box('#zoom'), rail = await box('#throw-mode');
+  assert(z.right > 330 && z.top > 150 && z.bottom < 600, `on the right, near the middle: ${JSON.stringify(z)}`);
+  assert(z.bottom <= rail.top, 'above the Throw / Sling / Look buttons, not over them');
+  const scale = () => ev(page, () => window.__space.game.camera.scale);
+  const s0 = await scale();
+  const zi = await box('#zoom-in');
+  await page.touchscreen.tap(zi.x + zi.width / 2, zi.y + zi.height / 2);
+  await wait(page, 200);
+  const s1 = await scale();
+  assert(s1 / s0 > 1.2 && s1 / s0 < 1.6, `a tap zooms in a step: ×${(s1 / s0).toFixed(2)}`);
+  // Hold zoom-out with a finger.
+  const zo = await box('#zoom-out');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: zo.x + zo.width / 2, y: zo.y + zo.height / 2 }] });
+  await wait(page, 1500);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  const s2 = await scale();
+  assert(s2 / s1 < 0.1, `holding keeps zooming out: ×${(s2 / s1).toExponential(1)}`);
+  await wait(page, 400);
+  const s3 = await scale();
+  assert(Math.abs(s3 / s2 - 1) < 0.01, 'and stops when let go');
+  assert(await ev(page, () => window.__space.game.follow?.type) === 'explorer', 'still following the astronaut');
 });
 
 await test('landscape layout', async (page) => {

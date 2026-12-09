@@ -4,13 +4,15 @@
 // Plain, high-contrast, thumb-sized controls: every button is at least
 // 48 px tall with a text label. Panels open as bottom sheets.
 
+import { sound } from '../core/sound.js';
 import { ICONS } from './icons.js';
-import { h, btn, seg } from './dom.js';
+import { h, btn, seg, slider } from './dom.js';
 import { Build } from './build.js';
 import { WARPS } from '../game.js';
 import { GROUPS } from '../data/bodies.js';
 import { surfaceStats } from '../physics/system.js';
 import { ENGINES } from '../physics/explorer.js';
+import { MODEL_MIN, MODEL_MAX } from '../world/models.js';
 import { hasSolidSurface, airPressure, airTemp, atmosphereTop, isFluidWorld, interiorAt, interiorLayer } from '../world/terrain.js';
 import {
   G, G0, AU, DAY, HOUR, EARTH_MASS, clamp, TAU,
@@ -128,11 +130,14 @@ export class UI {
       btn('Astronaut', 'astronaut', () => this.startPlacingAstronaut(), '', 'nav-astro'),
       btn('View', 'view', () => this.openView(), '', 'nav-view'));
 
+    // Zoom buttons on the right: tap for a step, hold to keep zooming (faster the longer you hold).
+    this.zoomEl = h('div', { id: 'zoom', role: 'group', 'aria-label': 'Zoom' }, this.zoomHold(1, 'zoom-in', 'plus', 'Zoom in'), this.zoomHold(-1, 'zoom-out', 'minus', 'Zoom out'));
+
     this.placebar = h('div', { id: 'placebar', class: 'panel hidden' });
     this.toasts = h('div', { id: 'toasts' });
     this.sheetEl = h('div', { id: 'sheet', class: 'hidden', role: 'dialog' });
     this.scrim = h('div', { id: 'scrim', class: 'hidden', onclick: () => this.closeSheet() });
-    this.root.append(this.top, this.hud, this.card, this.controls, this.throwSwitch, this.nav, this.placebar, this.toasts, this.scrim, this.sheetEl);
+    this.root.append(this.top, this.hud, this.card, this.controls, this.throwSwitch, this.zoomEl, this.nav, this.placebar, this.toasts, this.scrim, this.sheetEl);
     setInterval(() => this.tick(), 100);
   }
 
@@ -149,6 +154,59 @@ export class UI {
     }
   }
 
+  /** A zoom button: a step on press, then a smooth zoom that speeds up while held. */
+  zoomHold(dir, id, icon, label) {
+    const g = this.game;
+    const b = h('button', { type: 'button', id, class: 'zbtn', 'aria-label': label, title: `${label} (hold to keep going)`, html: ICONS[icon] });
+    let raf = 0, t0 = 0, last = 0;
+    const zoom = (k) => g.zoomAt(k, g.camera.w / 2, g.camera.h / 2);
+    const tick = (now) => {
+      const dt = Math.min(0.05, Math.max(0, now - last) / 1000);
+      last = now;
+      const held = (now - t0) / 1000;
+      // After a short pause, ×3.3 a second, rising to ×150 a second after 2 s.
+      if (held > 0.3) zoom(Math.exp(dir * Math.min(5, 1.2 + (held - 0.3) * 2.2) * dt));
+      raf = requestAnimationFrame(tick);
+    };
+    const stop = () => { if (raf) cancelAnimationFrame(raf); raf = 0; b.classList.remove('active'); };
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      try { b.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
+      stop();
+      b.classList.add('active');
+      zoom(dir > 0 ? 1.35 : 1 / 1.35);
+      t0 = last = performance.now();
+      raf = requestAnimationFrame(tick);
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, stop);
+    b.addEventListener('contextmenu', (e) => e.preventDefault()); // no long-press menu
+    b.addEventListener('click', (e) => { e.stopPropagation(); if (e.detail === 0) zoom(dir > 0 ? 1.35 : 1 / 1.35); }); // keyboard
+    return b;
+  }
+
+  /** Keep the zoom buttons at the right middle, just above whatever else is there. */
+  placeZoom() {
+    const z = this.zoomEl;
+    if (!z) return;
+    const land = window.innerWidth > window.innerHeight && window.innerHeight <= 520;
+    const shown = (el) => el && !el.classList.contains('hidden') && el.offsetParent;
+    const rail = shown(this.throwSwitch) ? this.throwSwitch : null;
+    if (land) {
+      // Landscape: under the Throw / Sling / Look buttons when they show.
+      if (!rail) { z.style.top = ''; z.style.transform = ''; return; }
+      z.style.top = `${Math.round(rail.getBoundingClientRect().bottom + 8)}px`;
+      z.style.transform = 'none';
+      return;
+    }
+    // Portrait: just above them (or above the edit button), else in the middle.
+    const edit = document.getElementById('btn-edit');
+    const above = rail || (shown(edit) ? edit : null);
+    if (!above) { z.style.top = ''; z.style.transform = ''; return; }
+    const r = above.getBoundingClientRect();
+    z.style.top = `${Math.max(70, Math.round(r.top - 8 - z.offsetHeight))}px`;
+    z.style.transform = 'none';
+  }
+
   onGame(type, data) {
     if (type === 'throwMode') {
       this.renderThrowSwitch();
@@ -161,8 +219,63 @@ export class UI {
     if (type === 'select') this.showCard(data);
     if (type === 'select' || type === 'follow' || type === 'explorer' || type === 'bodies' || type === 'reset') this.build?.refreshSide();
     if (type === 'toast') this.toast(data.text, data.kind);
+    if (type === 'modelTap') this.openModelMenu(data);
+    if ((type === 'models' || type === 'reset') && this.modelMenu && !this.game.models.includes(this.modelMenu.model)) this.closeModelMenu();
     if (type === 'bodies' && this.sheet === 'worlds') this.openWorlds();
     if (type === 'reset') this.showCard(null);
+  }
+
+  // ---- the menu over a tapped model (resize only; the view stays put) --
+
+  openModelMenu(m) {
+    this.closeModelMenu();
+    const base = m.meta.size;
+    const el = h('div', { id: 'model-menu', class: 'panel', role: 'dialog', 'aria-label': `${m.meta.name} menu` });
+    // A re-centring (relative) slider: each time the menu opens, the thumb
+    // starts in the middle at the model's size now, with 100× smaller to its
+    // left and 100× bigger to its right. Slide to the end, close, tap the
+    // model again: the thumb is back in the middle and you can keep going.
+    const cur = m.size;
+    const size = slider('Size', {
+      min: Math.max(MODEL_MIN, cur / 100), max: Math.min(MODEL_MAX, cur * 100), log: true, value: cur, id: 'mm-size',
+      fmt: (v) => fmtDistance(v),
+      right: (v) => { const k = v / base; return `${k < 10 ? k.toPrecision(k < 0.01 ? 1 : 2).replace(/\.0+$/, '') : Math.round(k).toLocaleString('en-US')}×`; },
+      oninput: (v) => { m.scale = v / base; },
+    });
+    el.append(
+      h('div', { class: 'mm-head' }, h('b', {}, m.meta.name),
+        h('button', { type: 'button', class: 'mm-close', 'aria-label': 'Close', id: 'mm-close', onclick: () => this.closeModelMenu(), html: ICONS.close || '×' })),
+      size);
+    // Taps on the menu stay on the menu.
+    for (const ev of ['pointerdown', 'pointerup', 'wheel']) el.addEventListener(ev, (e) => e.stopPropagation());
+    this.root.append(el);
+    this.modelMenu = { el, model: m };
+    const follow = () => {
+      if (!this.modelMenu || this.modelMenu.el !== el) return;
+      this.placeModelMenu();
+      requestAnimationFrame(follow);
+    };
+    follow();
+  }
+
+  placeModelMenu() {
+    const { el, model } = this.modelMenu;
+    const sc = model.screen;
+    if (!this.game.models.includes(model)) { this.closeModelMenu(); return; }
+    el.classList.toggle('off', !sc);
+    if (!sc) return;
+    const W = window.innerWidth, H = window.innerHeight;
+    const w = el.offsetWidth, hh = el.offsetHeight;
+    const x = clamp(sc.x - w / 2, 8, W - w - 8);
+    let y = (sc.top ?? sc.y - sc.r) - hh - 12;
+    if (y < 8) y = Math.min(H - hh - 8, sc.y + sc.r + 12);
+    el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  }
+
+  closeModelMenu() {
+    if (!this.modelMenu) return;
+    this.modelMenu.el.remove();
+    this.modelMenu = null;
   }
 
   refreshWarp() {
@@ -194,6 +307,7 @@ export class UI {
 
   tick() {
     const g = this.game;
+    this.placeZoom();
     const d = g.date();
     this.dateEl.textContent = d.toISOString().slice(0, 16).replace('T', ' ');
     const w = g.warp;
@@ -236,7 +350,16 @@ export class UI {
     }
     const inside = airAlt < 0 && isFluidWorld(b) ? interiorAt(b, r) : null;
     if (inside) temp = inside.T;
-    let title = ex.held ? `In your hand · ${b.name}` : ex.grounded ? (ex.inWater ? `Swimming on ${b.name}` : `On ${b.name}`) : `Flying · ${b.name}`;
+    const wet = !ex.held && !ex.grounded && ex.water?.sub > 0;
+    // Standing: how deep the water is right where his feet are.
+    let standDepth = 0;
+    if (ex.grounded && !ex.held) {
+      const oc = ex.oceanHere();
+      const sea = oc && oc.etaAt(ex.arcS(), g.sys.t);
+      if (sea?.wet) standDepth = sea.eta - ex.groundAt(ex.phiB);
+    }
+    let title = ex.held ? `In your hand · ${b.name}` : ex.grounded ? (standDepth > 1.6 ? `On the sea bed · ${b.name}` : standDepth > 0.05 ? `Wading · ${b.name}` : `On ${b.name}`)
+      : wet ? (ex.water.depth > 1.9 ? `Underwater · ${b.name}` : `Swimming · ${b.name}`) : `Flying · ${b.name}`;
     if (inside && !ex.held) title = vs < 0.5 && inside.rho > 300 ? `Floating inside ${b.name}` : `Diving into ${b.name}`;
     const rows = [
       [title, ''],
@@ -275,7 +398,7 @@ export class UI {
     const gNow = inside ? inside.g : gl;
     const p = inside ? inside.p : inAir ? airPressure(b, airAlt) : 0;
     const cells = [
-      [inside ? 'Depth' : 'Alt', inside ? short(-airAlt) : short(Math.max(0, alt))],
+      [inside || wet ? 'Depth' : 'Alt', inside ? short(-airAlt) : wet ? `${Math.max(0, ex.water.depth).toFixed(1)} m` : short(Math.max(0, alt))],
       ['Speed', fmtSpeed(vs)],
       ['Gravity', `${(gNow / G0).toFixed(2)} g`],
       ['Temp', `${Math.round(temp - 273.15)} °C`],
@@ -448,6 +571,7 @@ export class UI {
       h('label', { class: 'field' }, h('span', {}, '3D tilt'), tiltIn),
       toggle('Names and markers', () => g.scene.showLabels, (v) => { g.scene.showLabels = v; }, 'opt-labels'),
       toggle('Orbit lines', () => g.scene.showOrbits, (v) => { g.scene.showOrbits = v; }, 'opt-orbits'),
+      toggle('Impact sounds', () => sound.on, (v) => { sound.on = v; if (v) sound.unlock(); }, 'opt-sound'),
       h('h3', {}, 'Jump to'),
       h('div', { class: 'row-btns' },
         btn('Inner planets', null, () => { this.closeSheet(); g.followBody(g.sys.get('sun') || g.sys.bodies[0], false); g.zoomTarget = Math.min(g.camera.w, g.camera.h) / (3.4 * AU); }),

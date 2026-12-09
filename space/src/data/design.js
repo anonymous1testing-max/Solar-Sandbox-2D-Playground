@@ -56,7 +56,7 @@ export function designFromTemplate(t) {
 export function designFromReal(d) {
   return {
     source: 'copy', copyOf: d.id, name: `${d.name} II`, kind: d.kind, group: d.kind === 'star' ? 'star' : 'planet',
-    mass: d.gm / G, radius: d.radius, color: d.color, atmo: d.atmo ? d.atmo.p0 / 101325 : 0, atmoSpec: d.atmo || null,
+    mass: d.gm / G, radius: d.radius, color: d.color, atmo: d.atmo ? d.atmo.p0 / 101325 : 0, atmoSpec: d.atmo || null, atmoG: d.gm / (d.radius * d.radius),
     ocean: !!d.ocean, cloudCover: 0, clouds: d.clouds || null, rings: d.rings ? { ...d.rings } : null,
     rotH: d.rotH, tilt: d.tilt || 0, tempK: d.kind === 'star' ? d.temp.day : 0, temp: d.temp,
     flatten: d.id === 'saturn' ? 0.098 : d.id === 'jupiter' ? 0.065 : 0, look: d.id, relief: 1, craters: 1, atmoColor: null, texture: null,
@@ -67,7 +67,9 @@ export function designFromReal(d) {
 export function designFromBody(b) {
   return {
     source: 'body', name: b.name, kind: b.kind, mass: b.gm / G, radius: b.radius, color: b.color,
-    atmo: b.atmo ? b.atmo.p0 / 101325 : 0, atmoSpec: b.atmo, ocean: !!b.ocean, cloudCover: b.cloudCover || 0,
+    atmo: b.atmo ? b.atmo.p0 / 101325 : 0,
+    // Worlds made from scratch rebuild their air from gravity; real worlds and their copies keep theirs.
+    atmoSpec: b.custom && !/-copy-/.test(b.id) ? null : b.atmo, atmoG: b.gm / (b.radius * b.radius), ocean: !!b.ocean, cloudCover: b.cloudCover || 0, seaState: b.seaState ?? 1,
     clouds: b.clouds, rings: b.rings ? { ...b.rings } : null, rotH: b.rotH, tilt: (b.tilt * 180) / Math.PI,
     tempK: b.kind === 'star' ? b.temp.day : 0, temp: b.temp, flatten: b.flatten || 0, look: b.look || (b.custom ? null : b.id),
     relief: b.relief ?? 1, craters: b.craters ?? 1, atmoColor: b.atmoColor, texture: b.texture,
@@ -103,12 +105,18 @@ export function specFromDesign(d, env = {}) {
   const gm = G * d.mass;
   const g = gm / (R * R);
   const giant = d.kind === 'gas' || d.kind === 'iceGiant';
+  // A kept air's scale height H = RT/(Mg) follows the world's gravity now:
+  // making a world heavier squeezes its air down, lighter puffs it up.
+  const kept = (spec) => {
+    const g0 = d.atmoG || g;
+    return Math.abs(g0 / g - 1) < 1e-6 ? spec : { ...spec, H: spec.H * (g0 / g) };
+  };
   let atmo = null;
   if (d.kind === 'star') atmo = { rho0: 2e-4, H: clamp((8.314 * (d.tempK || 5772)) / (0.0006 * g), 5e4, 5e6), p0: 1e4 };
-  else if (giant) atmo = d.atmoSpec || { rho0: 0.16, H: clamp((8.314 * 150) / (0.0023 * g), 5e3, 5e5), p0: 1e5 };
+  else if (giant) atmo = d.atmoSpec ? kept(d.atmoSpec) : { rho0: 0.16, H: clamp((8.314 * 150) / (0.0023 * g), 5e3, 5e5), p0: 1e5 };
   else if (d.atmo > 0) {
     // Keep a copied world's real air if its pressure was not changed.
-    if (d.atmoSpec && Math.abs(d.atmoSpec.p0 / 101325 - d.atmo) < 1e-9) atmo = d.atmoSpec;
+    if (d.atmoSpec && Math.abs(d.atmoSpec.p0 / 101325 - d.atmo) < 1e-9) atmo = kept(d.atmoSpec);
     else {
       const H = clamp((8.314 * 250) / (0.029 * g), 2e3, 2e5); // H = RT / (M g)
       atmo = { rho0: 1.225 * d.atmo, H, p0: 101325 * d.atmo };
@@ -122,7 +130,7 @@ export function specFromDesign(d, env = {}) {
     id: `${d.source === 'copy' ? `${d.copyOf}-copy` : 'custom'}-${Date.now().toString(36)}-${n}`,
     name: d.name || 'New world', kind: d.kind, group: 'custom',
     gm, radius: R, rotH: d.rotH || 24, tilt: d.tilt || 0, atmo, temp, color: d.color,
-    ocean: d.kind === 'rocky' && !!d.ocean, clouds: d.clouds || null, cloudCover: d.cloudCover || 0,
+    ocean: d.kind === 'rocky' && !!d.ocean, clouds: d.clouds || null, cloudCover: d.cloudCover || 0, seaState: d.seaState ?? 1,
     rings: d.rings ? { ...d.rings } : null, flatten: d.flatten || 0, look: d.look || null,
     relief: d.relief ?? 1, craters: d.craters ?? 1, atmoColor: d.atmoColor || null, texture: d.texture || null,
     seed: base ? (base.id.length * 7919 + n * 104729) >>> 0 : ((Date.now() & 0xffffff) + n * 7919) >>> 0,

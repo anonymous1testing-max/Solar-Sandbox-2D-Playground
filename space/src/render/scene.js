@@ -18,6 +18,11 @@ import { surfaceOf } from '../physics/explorer.js';
 import { hasSolidSurface, skyColor, atmosphereTop, isFluidWorld, interiorAt, cloudTint, glowColor } from '../world/terrain.js';
 import { hash01 } from '../world/noise.js';
 import { drawClouds } from './clouds.js';
+import { waterFrame, drawWaterBack, drawWaterFront } from './water.js';
+import { drawModels } from './models.js';
+import { drawImpacts } from './impacts.js';
+import { drawMeteors } from './meteors.js';
+import { drawScorches, drawSpecials, drawFlashes } from './specials.js';
 import { drawUnderground, drawSurfaceFeatures } from './ground.js';
 import { groundMaterial } from '../world/features.js';
 
@@ -208,16 +213,25 @@ export class Scene {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     if (!this.gl) this.drawFallback(ctx, sys, items, top);
+    this.waters = [];
     for (const it of profiles) this.drawProfile(ctx, sys, it.b);
     for (const it of profiles) drawClouds(this, ctx, sys, it.b);
     this.stats.profile = profiles.length ? profiles[0].b.id : null;
     if (this.showOrbits) this.drawOrbits(ctx, sys, game);
     if (this.ground && isFluidWorld(this.ground.body) && this.ground.alt < 60e3) this.drawFluid(ctx, sys, this.ground.body, explorer);
+    if (game.modelFx) drawScorches(this, ctx, sys, game.modelFx);
+    if (game.models) drawModels(this, ctx, sys, game.models, game.modelFx);
+    if (game.impactFx) drawImpacts(this, ctx, sys, game.impactFx);
+    if (game.models) drawSpecials(this, ctx, sys, game.modelFx, game.models);
+    if (game.meteors) drawMeteors(this, ctx, sys, game.meteors);
     if (explorer && explorer.home) this.drawExplorer(ctx, sys, explorer);
+    // The near side of the sea, over anything swimming or sunk in it.
+    for (const w of this.waters) drawWaterFront(this, ctx, w.W, w.fill);
     this.drawEffects(ctx, sys, realDt);
     if (this.showLabels) this.drawLabels(ctx, items.filter((i) => !i.ghost), game);
     if (this.ghost) this.drawGhost(ctx, sys, this.ghost);
     if (game.sling) this.drawSling(ctx, game);
+    drawFlashes(this, ctx, sys, game.modelFx);
     this.stats.bodies = items.filter((i) => i.on).length;
   }
 
@@ -347,28 +361,13 @@ export class Scene {
         ctx.lineTo(pts[i * 2 + 2], pts[i * 2 + 3]);
         ctx.stroke();
       }
-      // Water above the sea bed, up to sea level.
+      // The sea: real waves, surf and depth colour once you are close.
       if (s.sea) {
-        // Water, lit like the ground around it (dark at night).
-        ctx.fillStyle = rgb([28, 92, 170], Math.max(0.12, lit[midI]));
-        ctx.globalAlpha = fill;
-        let i = 0;
-        while (i <= n) {
-          if (hs[i] >= 0) { i++; continue; }
-          const start = Math.max(0, i - 1);
-          while (i <= n && hs[i] < 0) i++;
-          const end = Math.min(n, i);
-          ctx.beginPath();
-          for (let k = start; k <= end; k++) {
-            const th = a0 + ((a1 - a0) * k) / n;
-            cam.toScreen(b, b.radius * Math.cos(th), b.radius * Math.sin(th), P);
-            if (k === start) ctx.moveTo(P[0], P[1]); else ctx.lineTo(P[0], P[1]);
-          }
-          for (let k = end; k >= start; k--) ctx.lineTo(pts[k * 2], pts[k * 2 + 1]);
-          ctx.closePath();
-          ctx.fill();
+        const Wt = waterFrame(this, sys, prof);
+        if (Wt) {
+          drawWaterBack(this, ctx, Wt, fill);
+          this.waters.push({ W: Wt, fill });
         }
-        ctx.globalAlpha = 1;
       }
       this.stats.features = drawSurfaceFeatures(this, ctx, sys, prof);
     }

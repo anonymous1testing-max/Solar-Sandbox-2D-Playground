@@ -26,6 +26,8 @@ import {
 import { makeBody } from '../physics/system.js';
 import { helperOrbit, centreOf, lockOrbit, setTidalLock, elementsOf } from '../physics/orbits.js';
 import { thumbsLater } from '../render/thumbs.js';
+import { MODELS, MODEL_GROUPS } from '../world/models.js';
+import { modelThumb } from '../render/models.js';
 import { clamp, TAU, HOUR, fmtDuration, fmtDistance } from '../core/units.js';
 
 const TRAY_GROUPS = [['planet', 'Planets'], ['small', 'Moons & small worlds'], ['giant', 'Giants'], ['star', 'Stars']];
@@ -93,8 +95,22 @@ export class Build {
         }, pic, h('span', { class: 'name' }, t.tray)));
       }
     }
+    // 3D models, to stand on the ground or float on the sea.
+    for (const [gid, label] of MODEL_GROUPS) {
+      const list = MODELS.filter((m) => m.group === gid);
+      if (!list.length) continue;
+      items.append(h('div', { class: 'tray-sep', 'aria-hidden': 'true', title: label }));
+      for (const m of list) {
+        const key = `model:${m.id}`;
+        items.append(h('button', {
+          type: 'button', class: `tray-item model ${this.pick === key ? 'on' : ''}`, 'data-template': key, 'aria-pressed': String(this.pick === key),
+          'aria-label': `${m.name} (3D model)`, onclick: () => this.toggle(key),
+        }, h('span', { class: 'pic' }), h('span', { class: 'name' }, m.name)));
+      }
+    }
     this.tray.innerHTML = '';
     this.tray.append(btn('Done', 'check', () => this.close(), 'tray-done', 'build-done'), items);
+    this.modelPics();
     this.trayItems = items;
     // Real-looking pictures, made in the background.
     thumbsLater(TEMPLATES, 112, (t, url) => {
@@ -104,6 +120,23 @@ export class Build {
     });
   }
 
+  /** Model pictures, drawn a few at a time so the tray opens at once. */
+  modelPics() {
+    const todo = MODELS.slice();
+    const step = () => {
+      for (let n = 0; n < 3 && todo.length; n++) {
+        const m = todo.shift();
+        const el = this.tray.querySelector(`[data-template="model:${m.id}"] .pic`);
+        if (!el || el.classList.contains('ready')) continue;
+        let url = null;
+        try { url = modelThumb(m.id, 112); } catch { /* no WebGL: the name alone */ }
+        if (url) { el.style.background = `center / contain no-repeat url(${url})`; el.classList.add('ready'); }
+      }
+      if (todo.length) setTimeout(step, 30);
+    };
+    setTimeout(step, 60);
+  }
+
   refreshTray() {
     for (const el of this.tray.querySelectorAll('.tray-item')) {
       const on = el.dataset.template === this.pick;
@@ -111,9 +144,12 @@ export class Build {
       el.setAttribute('aria-pressed', String(on));
     }
     const t = TEMPLATES.find((x) => x.id === this.pick);
-    this.hint.textContent = this.ghost ? '' : t
-      ? `Tap anywhere to place it: ${t.label}`
-      : 'Pick a world below, then tap anywhere to place it';
+    const m = this.pick?.startsWith('model:') ? MODELS.find((x) => `model:${x.id}` === this.pick) : null;
+    this.hint.textContent = this.ghost ? '' : m
+      ? `Tap the ground or the sea to put down: ${m.name}`
+      : t
+        ? `Tap anywhere to place it: ${t.label}`
+        : 'Pick a world or a model below, then tap to place it';
   }
 
   // ---- mode -----------------------------------------------------------
@@ -179,6 +215,8 @@ export class Build {
     };
     g.placing = {
       build: true,
+      // Models can be dragged in build mode too, unless a world is being edited.
+      models: () => !this.ghost || this.ghost.quick,
       down: (p) => {
         const gh = this.ghost;
         if (gh && !gh.quick) return !!gh.tool || near(p, gh.body);
@@ -222,6 +260,13 @@ export class Build {
           if (gh.tool === 'move' || !gh.existing) { this.moveTo(p); this.renderPanel(); }
           return;
         }
+        if (this.pick?.startsWith('model:')) {
+          const r = g.addModel(this.pick.slice(6), p[0], p[1]);
+          if (typeof r === 'string') this.ui.toast(r);
+          return;
+        }
+        const mHit = !this.pick && g.modelAt(p[0], p[1]);
+        if (mHit) { g.emit('modelTap', mHit); return; }
         const hit = g.pick(p[0], p[1]);
         if (this.pick) {
           // With a world picked, a tap places it, unless it lands right on a
@@ -910,6 +955,12 @@ export class Build {
       }
       case 'ocean':
         el.append(sw('Oceans fill the low ground', !!b.ocean, (on) => { b.ocean = on; touch(true); }, 'we-ocean'));
+        el.append(slider('Waves', {
+          min: 0, max: 3, step: 0.05, value: b.seaState ?? 1, id: 'we-waves',
+          fmt: (v) => (v < 0.05 ? 'Mirror calm' : v < 0.6 ? 'Gentle' : v < 1.4 ? 'Moderate' : v < 2.2 ? 'Rough' : 'Storm'),
+          oninput: (v) => { b.seaState = v; },
+        }));
+        el.append(h('p', { class: 'hint' }, 'Wind waves and swell follow real ocean physics: they slow and steepen over the shallows, break at 0.78 × the depth and run up the beach. Needs an atmosphere.'));
         break;
       case 'terrain':
         el.append(

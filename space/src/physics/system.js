@@ -89,6 +89,9 @@ export function makeBody(spec) {
     relief: spec.relief ?? 1,
     craters: spec.craters ?? 1,
     cloudCover: spec.cloudCover || 0, // custom cloud deck, 0..1 of the sky
+    seaState: spec.seaState ?? 1, // waves: 0 calm … 3 storm
+    // Impact craters: { s: m along the surface, r: rim radius (m), d: depth (m) }.
+    dents: Array.isArray(spec.dents) ? spec.dents.filter((q) => q && Number.isFinite(q.s) && q.r > 0 && q.d > 0).slice(-40) : [],
     atmoColor: spec.atmoColor || null, // colour of the air glow (null = automatic)
     look: spec.look || null, // a copied world keeps its original's look (terrain, bands, clouds)
     rev: 0, // bumped by the world editor so maps and terrain are rebuilt
@@ -234,6 +237,8 @@ export class SolarSystem {
   merge(a, b) {
     const big = a.gm >= b.gm ? a : b;
     const small = big === a ? b : a;
+    // Where and how fast it hit (before the two become one).
+    const hit = { v: Math.hypot(small.vx - big.vx, small.vy - big.vy), dx: small.x - big.x, dy: small.y - big.y };
     const m = big.gm + small.gm;
     big.vx = (big.gm * big.vx + small.gm * small.vx) / m;
     big.vy = (big.gm * big.vy + small.gm * small.vy) / m;
@@ -246,7 +251,7 @@ export class SolarSystem {
     big.rails = null;
     this.bodies = this.bodies.filter((x) => x !== small);
     this.refreshFlags();
-    this.events.push({ type: 'merge', into: big, lost: small, x: big.x, y: big.y });
+    this.events.push({ type: 'merge', into: big, lost: small, x: big.x, y: big.y, ...hit });
     this.computeAcc();
   }
 
@@ -349,7 +354,8 @@ export class SolarSystem {
         atmo: b.atmo, temp: b.temp, color: b.color, ocean: b.ocean, clouds: b.clouds,
         rings: b.rings, seed: b.seed, blurb: b.blurb, custom: b.custom,
         rails: b.rails, tidal: b.tidal, spinRate: b.spinRate, flatten: b.flatten, texture: b.texture,
-        relief: b.relief, craters: b.craters, cloudCover: b.cloudCover, atmoColor: b.atmoColor, look: b.look,
+        relief: b.relief, craters: b.craters, cloudCover: b.cloudCover, seaState: b.seaState, atmoColor: b.atmoColor, look: b.look,
+        dents: b.dents?.length ? b.dents : undefined,
       })),
     };
   }

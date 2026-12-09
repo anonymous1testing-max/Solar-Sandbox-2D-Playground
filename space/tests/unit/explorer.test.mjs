@@ -29,10 +29,10 @@ function standing(id, phi = 0.3) {
 
 for (const [id, g] of [['earth', 9.80], ['moon', 1.62], ['mars', 3.71]]) {
   test(`jumping on ${id} reaches v²/2g`, () => {
-    // Find flat ground so the apex is measured cleanly.
+    // Find flat dry ground so the apex is measured cleanly (not the sea bed).
     let phi = 1.0;
     const s = surfaceOf(SolarSystem.real().get(id));
-    while (Math.abs(s.slopeAt(phi)) > 0.03) phi += 1e-5;
+    while (Math.abs(s.slopeAt(phi)) > 0.03 || (s.sea && s.heightAt(phi) < 5)) phi += 1e-5;
     const { ex, b } = standing(id, phi);
     const start = ex.r;
     ex.input.jump = true;
@@ -60,7 +60,9 @@ test('skydiving on Earth hits terminal velocity', () => {
   const { ex, b } = standing('earth');
   ex.grounded = false;
   const up = ex.up();
-  ex.px += up[0] * 3000; ex.py += up[1] * 3000;
+  // 3 km above the surface (sea level here: phi 0.3 is over the ocean).
+  const r0 = b.radius + Math.max(0, ex.groundAt(ex.phiB)) + 3000;
+  ex.px = up[0] * r0; ex.py = up[1] * r0;
   ex.vx = 0; ex.vy = 0; // start at rest relative to the stars, so wind matters a bit
   const w = ex.planar();
   ex.vx = -w * ex.py; ex.vy = w * ex.px; // at rest relative to the air
@@ -204,7 +206,7 @@ function flyFrom(id, setup, dt = 1 / 60, suit = 'real') {
     sys.t += dt; ex.advance(dt); t += dt;
     const alt = ex.r - b.radius;
     if (ex.heatFlux > peak.q) { peak.q = ex.heatFlux; peak.qAlt = alt; }
-    if (ex.gForce > peak.g) { peak.g = ex.gForce; peak.gAlt = alt; }
+    if (ex.gForce > peak.g && alt > 1000) { peak.g = ex.gForce; peak.gAlt = alt; } // reentry, not the splash
     peak.T = Math.max(peak.T, ex.skinT); peak.M = Math.max(peak.M, ex.mach);
     peak.v = Math.max(peak.v, alt < 60e3 ? rel() : 0);
   }
@@ -268,7 +270,8 @@ test('falling out of low orbit in a real suit burns up high in the atmosphere', 
 for (const dt of [1 / 60, 16.7]) {
   test(`the dive suit rides out an orbital reentry like a ballistic capsule (frames of ${dt.toFixed(2)} s)`, () => {
     const { ex, peak } = flyFrom('earth', fromOrbit, dt, 'tough');
-    assert.ok(ex.alive && ex.grounded);
+    // Down on the ground, or splashed down in the sea.
+    assert.ok(ex.alive && (ex.grounded || ex.water.sub > 0), `alive ${ex.alive} grounded ${ex.grounded} sub ${ex.water.sub}`);
     assert.ok(peak.q > 0.5e6 && peak.q < 2e6, `peak heating ${(peak.q / 1e6).toFixed(2)} MW/m²`);
     assert.ok(peak.qAlt > 45e3 && peak.qAlt < 75e3, `peak heating at ${(peak.qAlt / 1e3).toFixed(0)} km`);
     assert.ok(peak.g > 5 && peak.g < 12, `peak ${peak.g.toFixed(1)} g`);

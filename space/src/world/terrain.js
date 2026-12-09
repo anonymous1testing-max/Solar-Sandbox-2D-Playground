@@ -192,6 +192,24 @@ export class Surface {
       k++;
     }
     if (this.style.craters > 0) h += this.craters(u, Math.max(3, minLambda * 2));
+    // Craters dug by impacts (thrown models), kept on the body itself.
+    const dn = this.body.dents;
+    if (dn && dn.length) h += this.dentsAt(u * this.circ, dn);
+    return h;
+  }
+
+  /** Height change from impact craters at arc position s: a bowl with a raised rim. */
+  dentsAt(s, list) {
+    let h = 0;
+    const C = this.circ;
+    for (const d of list) {
+      let dist = Math.abs(s - d.s) % C;
+      if (dist > C / 2) dist = C - dist;
+      const x = dist / d.r;
+      if (x > 2.2) continue;
+      const rim = d.d * 0.25;
+      h += x < 1 ? (x * x - 1) * d.d + rim : rim * Math.exp(-(((x - 1) / 0.35) ** 2));
+    }
     return h;
   }
 

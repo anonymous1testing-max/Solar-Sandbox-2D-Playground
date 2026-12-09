@@ -11,6 +11,7 @@ export const ICONS = {
   menu: wrap('<path d="M4 7h16M4 12h16M4 17h16"/>'),
   planets: wrap('<circle cx="12" cy="12" r="4"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(-20 12 12)"/>'),
   plus: wrap('<path d="M12 5v14M5 12h14"/>'),
+  minus: wrap('<path d="M5 12h14"/>'),
   astronaut: wrap('<circle cx="12" cy="8" r="4"/><path d="M6 21v-3a6 6 0 0 1 12 0v3"/><path d="M10 8h4"/>'),
   view: wrap('<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
   close: wrap('<path d="M6 6l12 12M18 6L6 18"/>'),

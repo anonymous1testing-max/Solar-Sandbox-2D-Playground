@@ -32,6 +32,26 @@ of the Sun, spins with its real day length and axial tilt, and shows relief shad
 ocean glint and night-side city lights. Saturn's and Uranus's rings cast and catch shadows. As you
 zoom in, the real terrain profile takes over and stays seamless down to the astronaut's boots.
 
+## Seas and waves
+
+Close up, a sea is drawn and simulated as real water:
+
+- **Waves:** a wind sea (Pierson–Moskowitz spectrum for the chosen sea state) plus long swell, each
+  wave obeying the dispersion relation ω² = gk·tanh(kd). Crests and troughs follow the Gerstner form,
+  with Stokes second-order steepening in shallow water.
+- **Coasts:** swell is timed by its real travel over the shelf, so it slows and bunches up near the
+  beach. Shoaling makes it taller (A ∝ √(c_g0/c_g)), and it breaks once it would be taller than
+  0.78 × the depth, leaning and foaming as a bore. The rest runs up the beach as swash, and steep
+  shores reflect part of it back.
+- **Splashes:** anything hitting the water digs a crater and throws a crown of droplets that rain back.
+  Fast impacts also send up a Worthington jet. A small wave simulation carries the rings outward and
+  reflects them off the shore.
+- **Look:** the water colour comes from Beer–Lambert absorption with depth (red goes first, then
+  green), plus in-scattered blue, sky reflection, sun glints, foam and caustics on the sea bed.
+  Whatever is in the water is seen through it.
+- **Waves slider:** the world editor's ocean section has a *Waves* slider, from *Mirror calm* to
+  *Storm*. Fast time warp calms the sea, because the waves would only flicker.
+
 ## The astronaut
 
 A 100 kg astronaut with two engines:
@@ -59,6 +79,13 @@ What happens to them:
   its own ground: rocky Mars, regolith on the Moon, sulfur on Io, ice blocks on Europa, rounded ice
   pebbles on Titan. Everything is placed from fixed spots on the world, so it never shifts.
 - Gas and ice giants have no surface: you can dive into them. Near the top, the interior is an ideal-gas atmosphere on a dry adiabat (Jupiter: 1.7 K/km). Deeper down it is an n = 1 polytrope, giving pressure, density, temperature and the gravity of the mass below you. The astronaut sinks through the cloud decks and the supercritical and metallic hydrogen, slowed by implicit drag and held up by buoyancy, until the fluid is as dense as he is (about 700 kg/m³) and he floats. The default dive suit survives anything. The real spacesuit (Astronaut → Suit) burns up on a fast entry and is crushed at 100 bar.
+- In the sea, Archimedes holds him up by the water he pushes aside, and water drag moves with the
+  waves' orbital flow. Hitting the water makes a splash sized by the impact. Left/Right swim and
+  Jump kicks. The real spacesuit (700 kg/m³) floats with its head out. The dive suit
+  (1,080 kg/m³) sinks at about 0.7 m/s, the speed where water drag balances its slight extra
+  weight, and walks along the sea bed. At high time warp both are moved along analytically, at the
+  same speed and turning with the world, so neither jumps. The HUD shows *Swimming*, *Underwater*, *Wading*
+  or *On the sea bed*, and the depth.
 - Jump heights follow v²/2g, about 0.5 m on Earth and 3.2 m on the Moon.
 - When the astronaut flies into another world's sphere of influence, that world takes over.
 - The HUD shows altitude, speed, local gravity, felt g-force, temperature, air pressure and the
@@ -69,14 +96,133 @@ What happens to them:
 | Control | What it does |
 |---|---|
 | Pinch, drag, double-tap | Zoom, pan; double-tap a world to glide down to its surface (again to go closer) |
+| **+ / −** (right, mid-height) | Zoom without pinching: tap for one step (×1.35), or hold to keep zooming, faster the longer you hold (from ×3 a second up to about ×150 a second). They sit just above the Throw / Sling / Look buttons or the sliders button when those show, and stay on the followed astronaut or world |
 | Top bar | Slower, pause and faster time (real time up to about 4 months per second) |
 | **Worlds** | Every body grouped as Sun, inner planets, moons, giant planets, dwarf planets and your creations |
-| **Create** | Opens build mode: a tray of 17 real-looking worlds along the bottom (each icon is that world's own generated map on a lit sphere). Pick one and tap anywhere. It appears there standing still (no orbit is set for you) and time pauses while the creation panel is open. See *Building worlds* below |
+| **Create** | Opens build mode: a tray of 17 real-looking worlds and 24 3D models along the bottom (each world icon is that world's own generated map on a lit sphere). Pick one and tap anywhere (models: on the ground or the sea). It appears there standing still (no orbit is set for you) and time pauses while the creation panel is open. See *Building worlds* below |
 | 🌐 (left, mid-height) | World editor for the selected world or star: name and colour, upload a picture as its surface map, atmosphere pressure and glow colour, clouds, oceans, mountains and craters, rings, day length and axial tilt, flattening, star temperature |
 | Sliders (right, mid-height) | A drop-down list of the same edits, plus *Alter planet* and *Orbit helper* |
 | **Astronaut** | Land on any world, go back to the astronaut, switch engine |
-| **View** | 3D tilt, labels and orbit lines |
+| **View** | 3D tilt, labels, orbit lines and impact sounds |
 | **Menu** | Three save slots, autosave, export and import of `.json` files, reset |
+
+## 3D models
+
+Create's tray also holds 24 low-poly 3D models: vehicles, spacecraft, buildings, nature and objects.
+They were baked from the procedural models of the author's own *Globe Playground*, keeping their
+colours and metal and roughness, with the Rainbow Rift's shifting colours and the Stellar Core's
+churning plasma.
+
+- **Placing:** pick one, then tap the ground or the sea near a world's surface. A model is placed at
+  its real size, for example a 4.8 m car, a 9 m house or a 60 m research ship. When the view is too
+  wide to see it, the model is enlarged evenly instead.
+- **Physics:** a model falls and lands, tipping with the slope under its footprint. In the sea it
+  floats or sinks by its density: houses, trees and ships float, while rocks and lighthouses go
+  down. Cars, houses, capsules and other hollow things slowly fill with water and sink. Waves rock
+  what floats, and a model hitting the water makes a splash. Models bump into each other: they push
+  apart and trade momentum. A model flying under time warp is still stepped finely, so it lands
+  and hits exactly as it would at 1×. In air a flying model feels quadratic drag (Cd ≈ 1) on its
+  side or underside, and above about 400 m/s it heats like a meteor (toward the stagnation
+  temperature v²/2cp), so a rock thrown in hard glows and can catch fire on the way down.
+- **Hitting the ground** works as in *Globe Playground*. A real hit is one faster than about 0.6 × the
+  model's size per second. It bounces back 35 %, keeps 80 % of its sideways speed and 70 % of its
+  spin. On the ground friction slows it (×e^(−3.5 t)), its spin dies away (×e^(−2.5 t)) and it
+  settles upright on its base.
+  The impact uses the model's real mass: its own density and volume (as a ball of the same volume,
+  for the crater sums), E = ½mv². So a granite boulder hits harder than a balloon of the same size.
+  - *Gentle* (under 10 kg of TNT): a thud and a small puff of dust sized to its speed.
+  - *Harder*: a crater is dug into the ground. Its size comes from the pi-scaling of Collins, Melosh
+    and Marcus (2005): diameter 1.25 D_tc, and the depth from rim to floor is a fifth of that, with a
+    raised rim. Craters are kept with the world in saves.
+  - The dust cloud depends on the air. In thick air it billows and lingers; in thin air it is thrown
+    far; with no air it flies in silent ballistic arcs. Rocks are thrown out and fall back.
+  - From 42 GJ glowing cracks spread into the rock.
+  - From 420 GJ there is also a fireball and a shock ring. Above 10 t of TNT the screen flashes.
+  - Sound: a low thud whose length grows with the energy. It is faint in a vacuum and dull under
+    water. *View → Impact sounds* turns it off.
+- **Damage** (Globe Playground's model damage). Any impact over 1 t of TNT sends out a
+  shockwave. Its overpressure follows Kinney and Graham, scaled for the world's air: there is none
+  on airless worlds, and it is stronger in thick air. The shock is played six times faster than
+  real. Models within the crater, or under its flying ejecta, take those hits instead, and a
+  fireball's heat flash scorches first. A model's strength is 34 kPa, that of a wood-frame building.
+  - Each hit scratches, scorches, cracks, dents and blows holes in a model. You see it on the model,
+    and it rocks or hops. Hits add up.
+  - A model shatters when one hit is four times what it can take, or when it has taken all it can.
+    It is cut along its own triangles into up to about 120 pieces, more of them on the side the
+    blast came from. The blast wind throws them out (weakly in still air, hard near a crater).
+  - The pieces fly with air drag, glowing and trailing fire and smoke when hot and fast. They
+    bounce, crash and come to rest. In the sea they float, or sink and are gone.
+  - The thrown model takes the blast too, so a hard enough throw breaks it.
+- **Heat and fire** (Globe Playground's burn model). Each model has a temperature, a skin and a body.
+  - Heat comes from a star, from fragments and from its own flames.
+  - Air cools it, more so when it moves. Water quenches it. With no air it cools only by glowing,
+    slowly. Big things heat and cool slowly.
+  - On Earth (oxygen) a hot model catches fire while it has fuel. It pours out flames, smoke and
+    embers.
+  - The skin chars and burns off for good, then the body is ablated. A model that burns right
+    through is gone, in a last puff of ash. A hot model glows dull red to yellow and has a halo.
+- **Stellar Core** (Globe Playground's critical star). Throw it at the ground faster than about
+  0.6 × its size per second and it is destroyed and goes critical where it hit.
+  - Over 24 s it swells a hundredfold into a churning ball of plasma, with soft glowing shells and a
+    corona. It boils the ground away into a growing pit, or boils off the sea with steam at the rim.
+    A glowing disc spreads on the ground, and 18 glowing fragments are flung out.
+  - It holds for 5 s, then collapses over 14 s with a shock ring racing out. A white flash ends it.
+  - Anything near is heated by its radiance and by pulsing plasma jets aimed at it. It chars and
+    catches fire on Earth. Engulfed, it is drawn inward, stripped into a stream of plasma and
+    burned away.
+  - The star is a gas: whatever touches its skin dents it, and the dent rings out like a bubble.
+    Close to it or inside it, the whole view glows orange.
+  - Resting, the core has a flickering corona and slowly turning prominence loops.
+- **Rainbow Rift** (Globe Playground's rift cube). The cube always turns. Throw it at the ground
+  faster than 6 × its size per second (and √(8 g L)) and a rift opens.
+  - For 3.2 s the cube rises and spins up to a glowing blur. A rainbow portal opens under it and
+    pulls in, in a spiral, the models smaller than the cube. Ones about its size are tugged and let
+    go, and bigger ones are left alone. A wind vortex whirls dust and pushes the rest round.
+  - A pillar of light bursts into the sky, where a storm portal opens (30 km up and 100 km across on
+    Earth) with a flaring rim and a spinning ring of gas.
+  - For 11 s rainbow beams arc out up to 45 km, and chain from where they land, faster and faster.
+  - For 30 s burning debris rains from the portal and starts fires where it lands, and lightning
+    strikes. What stands under it chars and burns.
+  - At the end the swallowed models are put back. The cube goes off in a blinding flash with a
+    ring: a crater, a scorched patch of ground (it fades after 5 minutes) and charred, glowing
+    models around it.
+- **Meteor showers.** A rock or crystal hitting the ground at 200 m/s or more (with over 1 t of TNT),
+  anything hitting at meteor speed (1.5 km/s and up), or a small world crashing into a bigger one
+  with solid ground, blasts a cloud of rock out of the crater: from about 10 000 pieces for a thrown
+  boulder to 200 000 for an asteroid. Every piece is followed on its own path.
+  - Launch follows crater-ejecta scaling (Housen and Holsapple). The slowest pieces leave the rim
+    at about √(g·Rc) and the fastest leave from near the middle at up to 0.6 of the impact speed. The
+    mass falls off as v^(−3μ), μ = 0.55, and they fly out at about 45° (fast jets flatter) in a cone
+    curtain. The fastest part of a km/s impact is shock-melted: glowing pieces and millimetre
+    droplets.
+  - In flight: the world's 1/r² gravity, so the fastest go round the world or escape. Each piece has
+    air drag (Cd ≈ 1, rock 2600 kg/m³). A crater more than two scale heights wide blows a hole in the
+    air that the fast ejecta leave through.
+  - Coming back in, a piece heats toward the lower of its radiative balance, (ρv³/k)^¼, and the
+    stagnation temperature. It glows dull red to white, and above 1700 K it ablates (8 MJ/kg). Small
+    pieces burn up as meteors. In vacuum they only cool, so on the Moon nothing glows on the way
+    down.
+  - On landing, each piece carries its share of the ejected mass. What comes down is added up per
+    m² of ground, spread round the ring it falls on, which focuses again on the far side of the
+    world. That rain of rock and heat:
+    - scorches the ground and lights fires where there is oxygen;
+    - digs secondary craters for big chunks;
+    - batters, heats, chars and shatters the models it falls on, and can knock down or kill the
+      astronaut.
+  - Hot pieces are drawn as glowing streaks the colour of their temperature, and cold rock as dark
+    dashes, all of them in flight (WebGL). On a slow phone big showers get fewer pieces, and a
+    flying one is thinned without changing the mass that comes down.
+  - Under fast time warp a shower plays out at up to 20 s of game time per frame.
+- **Light:** each model is lit by that world's sun and sky, and goes dark at night.
+- **Moving:** press a model and drag it anywhere, even under water. Let go to drop it, or flick to
+  throw it at your finger's speed (capped so a wild flick stays sane). It then flies, falls, lands
+  or splashes down.
+- **Menu:** tap a model without dragging to open a small menu over it with a *Size* slider. It is a
+  re-centring (relative) slider: each time the menu opens, the thumb starts in the middle at the
+  model's size now, with 100× smaller at the left end and 100× bigger at the right. Slide to the
+  end, close the menu, tap the model again, and you can keep going. A model can be anything from
+  1 cm to 200 km long; the label shows how many times its real size it is. Neither dragging nor
+  the menu moves the camera. Models are kept in saves.
 
 ## Building worlds
 

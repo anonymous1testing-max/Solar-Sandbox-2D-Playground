@@ -21,6 +21,7 @@
 // at about 700 K; the dive suit never fails.
 
 import { G0, TAU, clamp } from '../core/units.js';
+import { oceanOf, WATER_DENSITY } from '../world/ocean.js';
 import { Surface, airDensity, airPressure, airTemp, atmosphereTop, gasProps, hasSolidSurface, isFluidWorld, interiorAt, soundSpeed } from '../world/terrain.js';
 
 export const MASS = 100; // kg, astronaut + suit + jetpack
@@ -53,6 +54,12 @@ export function machDrag(M) {
   return 1.3;
 }
 export const BODY_DENSITY = 700; // kg/m³: astronaut + suit + pack (100 kg in ~0.14 m³)
+// In water: the air-filled spacesuit floats high; the dive suit carries
+// weights and sinks slowly (you walk on the sea bed and swim up).
+export const SUIT_DENSITY = { real: 700, tough: 1080 };
+export const HEIGHT = 1.8; // m, feet to head
+const SWIM_FORCE = 140; // N, arm and leg strokes
+const WATER_CDA = 0.3; // m², a body moving through water (feet or head first goes deeper than a flop)
 
 export const ENGINES = {
   jetpack: { label: 'Jetpack', thrust: 15 }, // m/s² (≈1.5 g)
@@ -93,6 +100,8 @@ export class Explorer {
     this.facing = 1;
     this.walkPhase = 0;
     this.inWater = false;
+    // Water around you: depth of your feet below the surface and how much of you is under.
+    this.water = { sub: 0, depth: 0, surface: 0, sea: false };
     this.messages = [];
     this.lastSolid = null;
     this.alive = true;
@@ -116,13 +125,46 @@ export class Explorer {
   groundAt(phi, body = this.home) {
     if (!hasSolidSurface(body)) return -Infinity;
     const s = surfaceOf(body);
-    const h = s.heightAt(phi);
-    return s.sea ? Math.max(h, 0) : h;
+    return s.heightAt(phi);
+  }
+
+  /** Height of the surface you see: the ground, or sea level over the sea. */
+  surfaceAt(phi, body = this.home) {
+    const h = this.groundAt(phi, body);
+    return surfaceOf(body).sea ? Math.max(h, 0) : h;
+  }
+
+  get density() { return SUIT_DENSITY[this.suit] || BODY_DENSITY; }
+
+  /** Arc position (m, body-fixed, 0…circumference) under the astronaut. */
+  arcS() {
+    const b = this.home;
+    const phi = Math.atan2(this.py, this.px) - this.sys.planarAngle(b);
+    return (((phi % TAU) + TAU) % TAU) * b.radius;
+  }
+
+  /** The sea at the astronaut (null on dry worlds). */
+  oceanHere() {
+    const b = this.home;
+    if (!b || !hasSolidSurface(b)) return null;
+    return oceanOf(surfaceOf(b));
   }
 
   /** Stand on `body` at body-fixed angle phi. */
   land(body, phi) {
     this.home = body;
+    // Put down over the sea: float at the surface (or sink, in the dive suit).
+    if (hasSolidSurface(body) && surfaceOf(body).sea && surfaceOf(body).heightAt(phi) < -0.5 && this.density < WATER_DENSITY) {
+      this.grounded = false;
+      this.attitude = 0;
+      this.heat = 0;
+      const r = body.radius - HEIGHT * (this.density / WATER_DENSITY) * 0.8;
+      const th = phi + this.sys.planarAngle(body), w = this.sys.planarSpin(body);
+      this.px = r * Math.cos(th); this.py = r * Math.sin(th);
+      this.vx = -w * this.py; this.vy = w * this.px;
+      this.lastSolid = body;
+      return;
+    }
     this.grounded = true;
     this.phiB = phi;
     this.attitude = 0;
@@ -165,7 +207,7 @@ export class Explorer {
   altitude() {
     const b = this.home;
     const phi = this.theta - this.sys.planarAngle(b);
-    const g = this.groundAt(phi);
+    const g = this.surfaceAt(phi);
     return this.r - b.radius - (Number.isFinite(g) ? g : 0);
   }
 
@@ -209,6 +251,9 @@ export class Explorer {
       return clamp((0.002 * -alt) / Math.max(v, 1), 1 / 60, 30);
     }
     if (thrusting) return Math.min(1 / 60, orbitStep);
+    // At, in or just above the sea: buoyancy bobs you every second or two,
+    // and the surface must be met at the moment you hit it, not a step later.
+    if (alt < 60 && hasSolidSurface(b) && surfaceOf(b).sea && (this.water.sea || this.groundAt(Math.atan2(this.py, this.px) - this.sys.planarAngle(b)) < 0)) return Math.min(1 / 60, orbitStep);
     const top = atmosphereTop(b);
     if (alt < 20000 || alt < top) {
       // Near the ground or in the air: move at most a few percent of the
@@ -219,7 +264,9 @@ export class Explorer {
       const v = Math.hypot(this.vx + w * this.py, this.vy - w * this.px);
       let len = Math.max(2, 0.05 * Math.max(alt, 0));
       if (b.atmo) len = Math.min(len, Math.max(2, 0.1 * b.atmo.H));
-      return Math.min(orbitStep, clamp(len / Math.max(v, 1e-3), 1 / 240, 2));
+      // From rest, gravity alone covers len in √(2·len/g): don't let a slow start take a giant step.
+      const fall = Math.sqrt((2 * len * r * r) / b.gm);
+      return Math.min(orbitStep, fall, clamp(len / Math.max(v, 1e-3), 1 / 240, 2));
     }
     return Math.max(1 / 60, orbitStep);
   }
@@ -231,6 +278,10 @@ export class Explorer {
       this.stepGround(dt, realDt);
       return;
     }
+    // Floating idle at high time warp: ride the sea instead of integrating
+    // thousands of bobs per frame.
+    const inp = this.input;
+    if (dt > 0.25 && this.water.sub > 0.2 && !inp.left && !inp.right && !inp.thrust && !inp.jump && this.floatIdle(dt)) return;
     const hMax = this.maxStep();
     const n = Math.min(100000, Math.ceil(dt / hMax));
     const h = dt / n;
@@ -260,6 +311,12 @@ export class Explorer {
     }
     this.placeOnGround();
     this.gForce = g / G0;
+    // Under water in a buoyant suit you float up off the sea bed.
+    if (this.inWater && this.density < WATER_DENSITY) {
+      const oc = this.oceanHere();
+      const sea = oc ? oc.etaAt(this.arcS(), this.sys.t) : null;
+      if (sea && sea.wet && sea.eta - this.groundAt(this.phiB) > HEIGHT * 0.5) { this.grounded = false; this.lift(); return; }
+    }
     if (inp.jump) {
       inp.jump = false;
       const slope = s.slopeAt(this.phiB);
@@ -275,6 +332,46 @@ export class Explorer {
       this.grounded = false;
       this.lift();
     }
+  }
+
+  /**
+   * Rest at the surface, or sink at the terminal speed through water, for dt
+   * seconds without integrating every bob (high time warp).
+   */
+  floatIdle(dt) {
+    const b = this.home, oc = this.oceanHere();
+    if (!oc) return false;
+    const w = this.planar();
+    const vr = Math.hypot(this.vx + w * this.py, this.vy - w * this.px);
+    if (vr > 4) return false;
+    // The clock has already moved on by dt: he turns with the world (and the sea) to where it is now.
+    const th = Math.atan2(this.py, this.px) + w * dt;
+    const phi = th - this.sys.planarAngle(b);
+    const put = (y, vDown = 0) => {
+      const r = b.radius + y;
+      this.px = r * Math.cos(th); this.py = r * Math.sin(th);
+      this.vx = -w * this.py - vDown * Math.cos(th); this.vy = w * this.px - vDown * Math.sin(th);
+    };
+    if (this.density >= WATER_DENSITY) {
+      // Only once fully under: until then the real physics carries him in.
+      if (this.water.sub < 0.99) return false;
+      // Heavier than water: sink at the speed where drag balances weight minus buoyancy.
+      const g = b.gm / (b.radius * b.radius);
+      const vt = Math.sqrt((2 * MASS * g * (1 - WATER_DENSITY / this.density)) / (WATER_DENSITY * WATER_CDA));
+      const y = this.r - b.radius - vt * dt;
+      if (y <= this.groundAt(phi)) {
+        this.phiB = phi;
+        this.grounded = true;
+        this.placeOnGround();
+      } else put(y, vt);
+      return true;
+    }
+    const C = TAU * b.radius;
+    const sea = oc.etaAt((((phi / TAU) % 1 + 1) % 1) * C, this.sys.t);
+    if (!sea.wet) return false;
+    put(sea.eta - HEIGHT * (this.density / WATER_DENSITY) * 0.8);
+    this.water.sub = this.density / WATER_DENSITY * 0.8;
+    return true;
   }
 
   lift() {
@@ -368,6 +465,59 @@ export class Explorer {
       this.clampCore();
       return;
     }
+    // The sea: buoyancy, water drag (moving with the waves), swimming, splashes.
+    const wat = this.water;
+    wat.sea = false; wat.sub = 0;
+    const oc = alt < 60 ? this.oceanHere() : null;
+    if (oc) {
+      const sS = this.arcS();
+      const sea = oc.etaAt(sS, this.sys.t);
+      if (sea.wet) {
+        wat.sea = true;
+        const top = sea.eta;
+        wat.surface = top;
+        const y = r - b.radius; // feet height above sea level
+        const sub = clamp((top - y) / HEIGHT, 0, 1);
+        wat.depth = top - y;
+        const wasSub = this._sub || 0;
+        if (sub > 0) {
+          wat.sub = sub;
+          // Archimedes: the water you push aside pushes you up.
+          const vol = MASS / this.density;
+          const fb = (sub * vol * WATER_DENSITY * gr) / MASS;
+          fx += fb * ux; fy += fb * uy;
+          // Water velocity here: the ground's turning plus the waves' orbital motion.
+          const w = this.planar();
+          const [fh, fv] = oc.flowAt(sS, this.sys.t, Math.max(0, top - y - HEIGHT / 2));
+          const tx = -uy, ty = ux; // +s direction (anticlockwise)
+          const wvx = -w * this.py + tx * fh + ux * fv, wvy = w * this.px + ty * fh + uy * fv;
+          const rvx = this.vx - wvx, rvy = this.vy - wvy;
+          const vr = Math.hypot(rvx, rvy);
+          // Hitting the water hard hurts like hitting the ground.
+          const vn = -(rvx * ux + rvy * uy);
+          // (Once per entry: the splash's own crater must not count as leaving the water.)
+          if (wasSub === 0 && vn > 3 && !(this.sys.t - (this._splashAt ?? -1e9) < 1.5)) {
+            this._splashAt = this.sys.t;
+            oc.splash(sS, 1.2, vn, MASS);
+            if (vn > 60) this.say(`Hit the water at ${Math.round(vn)} m/s: like hitting concrete`, 'bad');
+            else if (vn > 25) this.say(`Belly flop! ${Math.round(vn)} m/s into the water`, 'warn');
+            else if (vn > 8) this.say(`Splash! ${vn.toFixed(0)} m/s`, 'info');
+          }
+          if (vr > 0) {
+            const k = (0.5 * WATER_DENSITY * vr * WATER_CDA * sub) / MASS;
+            const nx = rvx + (ax + fx) * h, ny = rvy + (ay + fy) * h;
+            fx -= (k * nx) / (1 + k * h); fy -= (k * ny) / (1 + k * h);
+          }
+          // Swimming: strokes along the surface, a kick to go up.
+          if (sub > 0.3 && !inp.thrust) {
+            if (turn) { fx += (tx * -turn * SWIM_FORCE) / MASS; fy += (ty * -turn * SWIM_FORCE) / MASS; this.facing = turn; this.walkPhase += h * 3; }
+            if (inp.jump) { inp.jump = false; this.vx += ux * 1.6; this.vy += uy * 1.6; }
+          }
+          if (Math.random() < h * 0.4 * sub && vr > 1.5) oc.drop(sS, top, (Math.random() - 0.5) * 2, 0.5 + Math.random(), 0.02);
+        }
+        this._sub = sub;
+      } else this._sub = 0;
+    } else this._sub = 0;
     this.vx += (ax + fx) * h;
     this.vy += (ay + fy) * h;
     this.px += this.vx * h;

@@ -6,6 +6,14 @@ import { Explorer, surfaceOf } from './physics/explorer.js';
 import { Camera } from './render/camera.js';
 import { Scene } from './render/scene.js';
 import { hasSolidSurface, atmosphereTop } from './world/terrain.js';
+import { oceanOf } from './world/ocean.js';
+import { groundMaterial } from './world/features.js';
+import { Model, stepModels, modelMeta, MODEL_MIN, MODEL_MAX } from './world/models.js';
+import { ImpactFx, impactSize, addCrater } from './world/impacts.js';
+import { ModelFx } from './world/damage.js';
+import { RiftEvent } from './world/rift.js';
+import { Meteors } from './world/meteors.js';
+import { sound } from './core/sound.js';
 import { AU, clamp, TAU, wrapAngle } from './core/units.js';
 
 export const WARPS = [1, 10, 100, 1000, 1e4, 1e5, 1e6, 3e6, 1e7];
@@ -29,6 +37,10 @@ export class Game {
     this.lastSimDt = 0;
     this.tilt = (62 * Math.PI) / 180; // view the system from a little above the orbital plane
     this.placing = null; // creation in progress (set by the UI)
+    this.models = []; // 3D models standing in the worlds
+    this.impactFx = new ImpactFx(); // dust, craters' cracks, fireballs
+    this.modelFx = new ModelFx(this); // blasts, damage, debris, fire, the stellar core and the rainbow rift
+    this.meteors = new Meteors(this); // meteor showers thrown up by big impacts
     this.viewLift = 0; // px: keep a followed body above a bottom panel
     this.fps = 60;
     this.reset();
@@ -42,6 +54,11 @@ export class Game {
   reset() {
     this.sys = SolarSystem.real();
     this.explorer = new Explorer(this.sys);
+    this.models = [];
+    this.impactFx = new ImpactFx();
+    if (this.modelFx) this.modelFx.clear();
+    this.modelFx = new ModelFx(this);
+    this.meteors = new Meteors(this);
     const earth = this.sys.get('earth');
     // Stand where the Sun is up in the morning sky.
     const sun = this.sys.get('sun');
@@ -178,6 +195,80 @@ export class Game {
     cam.rot = wrapAngle(cam.rot + ang);
   }
 
+  /** A thrown model hit the ground (Globe Playground's impacts). */
+  modelImpact(e) {
+    const m = e.m, body = m.body;
+    const R = body.radius, g = body.gm / (R * R);
+    if (!this.models.includes(m)) return;
+    // The special models: the Rainbow Rift opens, the Stellar Core goes critical.
+    const L = m.size;
+    if (m.meta.id === 'rift' && !m.riftBusy && e.v > Math.max(L * 6, Math.sqrt(2 * g * L * 4))) {
+      this.modelFx.rifts.push(new RiftEvent(this.modelFx, m));
+      return;
+    }
+    if (m.meta.proc === 'core' && e.v > Math.max(g * 0.12, L * 0.6)) { this.modelFx.starImpact(m); return; }
+    // Its real mass hits: the energy is ½mv² with the model's own density
+    // and volume (as a sphere of the same volume, for the crater sums).
+    const Leq = Math.cbrt((6 * m.volume) / Math.PI);
+    // How close the view is, for the loudness: on screen, full; off it, fading.
+    const cam = this.camera;
+    const ang = this.sys.planarAngle(body) + e.s / R;
+    const [sx, sy] = cam.toScreen(body, Math.cos(ang) * (R + e.y), Math.sin(ang) * (R + e.y));
+    const off = Math.hypot(sx - cam.w / 2, sy - cam.h / 2) / Math.max(cam.w, cam.h, 1);
+    const near = clamp(1.3 - off, 0, 1) * clamp(Math.log10(1 + m.size * cam.scale) / 1.5 + 0.3, 0.1, 1);
+    if (e.splash || e.wet) {
+      // Into the sea (or onto the sea bed): the water takes the blow, but a big one still sends out a blast.
+      if (e.splash) sound.splash(m.size, near);
+      else sound.thud(0.5 * m.mass * e.v * e.v / 4.184e15, { water: true, near });
+      const ph = impactSize(Leq, e.v, g, m.density, 1000);
+      const Mt = ph.E / 4.184e15;
+      if (Mt > 1e-6) this.modelFx.blast({ body, s: e.s, y: e.y, Mt, Rc: ph.Df / 2, type: 2, src: m });
+      return;
+    }
+    // Dust the colour of the ground it came out of.
+    const surf = surfaceOf(body);
+    const mat = groundMaterial(surf, e.y, surf.color(e.y, 0, 0.5));
+    const c = mat.soil || [168, 151, 127];
+    const hex = (v) => Math.round(clamp(v, 0, 255)).toString(16).padStart(2, '0');
+    const dust = `#${hex(c[0])}${hex(c[1])}${hex(c[2])}`;
+    const r = this.impactFx.hit({ body, surface: surfaceOf(body), s: e.s, y: e.y, v: e.v, L: m.size, Leq, rhoI: m.density, g, name: m.meta.name, dust });
+    sound.thud(r.E / 4.184e15, { air: r.air, near });
+    if (r.kind !== 'crater') return;
+    this.emit('toast', { text: r.msg, kind: r.kg > 1e6 ? 'warn' : 'info' });
+    this.emit('crater', { body });
+    // Globe Playground's MODFX: the shockwave, ejecta and heat reach every model
+    // (the thrown one too: a hard enough throw breaks it) and the astronaut.
+    const Mt = r.E / 4.184e15;
+    if (Mt > 1e-6) this.modelFx.blast({ body, s: e.s, y: e.y, Mt, Rc: r.Rc, type: 1, src: m });
+    this.meteors.invalidate(body);
+    // A rock or meteorite hitting hard (or anything at meteor speed) throws up a meteor shower.
+    const rock = m.meta.id === 'boulder' || m.meta.id === 'crystal';
+    if ((rock && e.v >= 200 && r.kg >= 1000) || (e.v >= 1500 && r.kg >= 1000)) {
+      this.meteors.launch({ body, s: e.s, y: e.y, vi: e.v, E: r.E, kg: r.kg, Df: r.Df, L: m.size, name: `the ${m.meta.name.toLowerCase()}` });
+    }
+  }
+
+  /** A small world crashed into a bigger one with solid ground: crater, blast, flash and a meteor shower. */
+  bodyImpact(ev) {
+    const big = ev.into, small = ev.lost;
+    if (!hasSolidSurface(big) || !(ev.v > 0)) return;
+    const R = big.radius, g = big.gm / (R * R);
+    const s = (((Math.atan2(ev.dy, ev.dx) - this.sys.planarAngle(big)) % TAU) + TAU) % TAU * R;
+    const G = 6.674e-11;
+    const mr = (small.gm * big.gm) / (small.gm + big.gm) / G; // reduced mass (kg)
+    const E = 0.5 * mr * ev.v * ev.v;
+    const L = 2 * small.radius;
+    const ph = impactSize(L, ev.v, g, Math.max(500, (small.gm / G) / ((4 / 3) * Math.PI * small.radius ** 3)), 2700);
+    const Df = Math.min(ph.Df, R * 0.4);
+    const y = surfaceOf(big).heightAt(s / R, 2);
+    if (Df < R * 0.15) { addCrater(big, surfaceOf(big), s, Df, Math.min(ph.dep, Df / 5)); this.emit('crater', { body: big }); }
+    this.impactFx.flash = Math.max(this.impactFx.flash, 0.5);
+    const Mt = E / 4.184e15;
+    this.modelFx.blast({ body: big, s, y, Mt, Rc: Df / 2, type: 1 });
+    this.meteors.invalidate(big);
+    this.meteors.launch({ body: big, s, y, vi: ev.v, E, kg: E / 4.184e6, Df, L, name: small.name });
+  }
+
   // ---- simulation -----------------------------------------------------
 
   frame(dtReal) {
@@ -208,6 +299,21 @@ export class Game {
     else if (ex.home) ex.advance(0, 0);
     this.effectiveWarp = dtReal > 0 ? done / dtReal : 0;
     this.lastSimDt = done;
+    this.tickOceans(done, warp);
+    if (this.models.length) {
+      const n = this.models.length;
+      const hits = [];
+      stepModels(this.models, this.sys, done, surfaceOf, hits); // (a model whose world was deleted goes with it)
+      if (this.models.length !== n) this.emit('models');
+      for (const e of hits) this.modelImpact(e);
+    }
+    // (Dust and fireballs play out at about real speed even under time warp.)
+    // Blasts, debris, fire and the special models run in real time (paused with the game).
+    this.modelFx.step(this.warp > 0 ? dtReal : 0);
+    // Meteor showers fly in game time (up to 20 s of it a frame, so a long
+    // global shower still plays out under fast time warp).
+    if (this.meteors.busy) this.meteors.step(this.warp > 0 ? Math.min(done || dtReal, 20) : 0, this.warp > 0 ? dtReal : 0);
+    if (this.impactFx.busy) this.impactFx.step(Math.min(done, dtReal) || (this.warp > 0 ? dtReal : 0), this.sys);
     // In your hand he turns with the world under him, and so does the view:
     // the ground stays still behind your finger instead of racing past.
     if (ex.held && this.heldCorotate && ex.home && ex.home.kind !== 'star' && done > 0) {
@@ -235,6 +341,7 @@ export class Game {
     for (const ev of this.sys.events) {
       if (ev.type === 'merge') {
         this.scene.addEffect({ body: ev.into });
+        try { this.bodyImpact(ev); } catch (e) { console.warn('impact', e); }
         this.emit('toast', { text: `${ev.lost.name} crashed into ${ev.into.name}`, kind: 'warn' });
         if (ex.home === ev.lost) ex.rescue(ev.into);
         if (this.follow?.body === ev.lost) this.followBody(ev.into, false);
@@ -258,6 +365,122 @@ export class Game {
     }
     this.updateCamera(dtReal);
     this.scene.draw(this, dtReal);
+  }
+
+  // ---- 3D models -----------------------------------------------------
+
+  /** The model drawn under a screen point, if any. */
+  modelAt(x, y) {
+    let best = null, bd = Infinity;
+    for (const m of this.models) {
+      const sc = m.screen;
+      if (!sc) continue;
+      const d = Math.hypot(x - sc.x, y - sc.y);
+      if (d < sc.r && d < bd) { bd = d; best = m; }
+    }
+    return best;
+  }
+
+  /**
+   * Put a model down where you tapped, at rest over the ground (it then
+   * falls, lands, floats or sinks). Returns the model or an error message.
+   */
+  addModel(key, sx, sy) {
+    const meta = modelMeta(key);
+    if (!meta) return 'Unknown model';
+    const [wx, wy] = this.camera.toWorld(sx, sy);
+    const b = this.sys.primaryAt(wx, wy, this.hier) || this.camera.ref;
+    if (!b || !hasSolidSurface(b)) return 'Models need solid ground: zoom down to a planet or moon';
+    const rx = wx - b.x, ry = wy - b.y;
+    const r = Math.hypot(rx, ry);
+    const alt = r - b.radius;
+    if (alt > Math.max(50e3, meta.size * 400)) return 'Zoom down close to the ground to place a model';
+    const R = b.radius;
+    const phi = Math.atan2(ry, rx) - this.sys.planarAngle(b);
+    const s = (((phi % TAU) + TAU) % TAU) * R;
+    const bed = surfaceOf(b).heightAt(s / R);
+    // Real size, unless the view is too wide to see it: then all models
+    // placed at this zoom get the same enlargement (they keep their sizes
+    // relative to each other). The menu's slider changes it later.
+    const fit = (Math.min(this.camera.w, this.camera.h) * 0.12) / (10 * this.camera.scale);
+    const scale = fit > 3 ? clamp(fit, 1, 100) : 1;
+    const m = new Model(key, b, s, Math.max(alt, bed), scale);
+    this.models.push(m);
+    this.emit('models');
+    return m;
+  }
+
+  /** Where a screen point is in a model's world: s (m along the surface) and y (m above sea level). */
+  modelFrame(m, sx, sy) {
+    const b = m.body;
+    const [wx, wy] = this.camera.toWorld(sx, sy);
+    const rx = wx - b.x, ry = wy - b.y;
+    const phi = Math.atan2(ry, rx) - this.sys.planarAngle(b);
+    const circ = TAU * b.radius;
+    let s = (((phi % TAU) + TAU) % TAU) * b.radius;
+    // Stay on the same lap as the model (no jump across s = 0).
+    s += Math.round((m.s - s) / circ) * circ;
+    return { s, y: Math.hypot(rx, ry) - b.radius };
+  }
+
+  /** Pick a model up: it follows the finger from where you touched it. */
+  grabModel(m, p) {
+    const f = this.modelFrame(m, p[0], p[1]);
+    m.held = true;
+    m.grabOff = { s: m.s - f.s, y: m.y - f.y };
+    m.track = [{ t: performance.now(), s: m.s, y: m.y }];
+    m.vs = 0; m.vy = 0; m.angV = 0;
+    m.grounded = false;
+  }
+
+  moveModel(m, p) {
+    const f = this.modelFrame(m, p[0], p[1]);
+    m.s = f.s + m.grabOff.s;
+    // Not below the ground (the sea is fine: you can push it under).
+    const R = m.body.radius;
+    const bed = surfaceOf(m.body).heightAt((((m.s / R) % TAU) + TAU) % TAU);
+    m.y = Math.max(f.y + m.grabOff.y, bed);
+    const now = performance.now();
+    m.track.push({ t: now, s: m.s, y: m.y });
+    while (m.track.length > 2 && now - m.track[0].t > 120) m.track.shift();
+  }
+
+  /** Let go: a flick throws it at the finger's speed (it then falls, lands, splashes). */
+  dropModel(m) {
+    m.held = false;
+    const tr = m.track || [];
+    const a = tr[0], b = tr[tr.length - 1];
+    const dt = a && b ? (b.t - a.t) / 1000 : 0;
+    if (dt > 0.01 && performance.now() - b.t < 100) {
+      // Finger speed in the world's own turning frame, capped so a wild flick stays sane.
+      const cap = 25 + 3 * m.size;
+      let vs = (b.s - a.s) / dt, vy = (b.y - a.y) / dt;
+      const v = Math.hypot(vs, vy);
+      if (v > cap) { vs *= cap / v; vy *= cap / v; }
+      m.vs = vs; m.vy = vy;
+    } else { m.vs = 0; m.vy = 0; }
+    m.track = null;
+  }
+
+  removeModel(m) {
+    const i = this.models.indexOf(m);
+    if (i >= 0) this.models.splice(i, 1);
+    this.emit('models');
+  }
+
+  /** Waves, splashes and spray on the sea you are at (or looking at). */
+  tickOceans(dt, warp) {
+    const cam = this.camera;
+    const ex = this.explorer;
+    const b = ex.home && ex.alive && Math.abs(ex.r - ex.home.radius) < 50e3 ? ex.home : cam.ref;
+    if (!b || !hasSolidSurface(b)) return;
+    const oc = oceanOf(surfaceOf(b));
+    if (!oc) return;
+    // Fast time warp blurs the waves into a calm sea (they'd only flicker).
+    oc.calm = clamp((60 - warp) / 50, 0, 1);
+    let focus;
+    if (b === ex.home) focus = ((((Math.atan2(ex.py, ex.px) - this.sys.planarAngle(b)) % TAU) + TAU) % TAU) * b.radius;
+    oc.tick(dt, this.sys.t, focus, cam.span);
   }
 
   // ---- actions --------------------------------------------------------
@@ -483,6 +706,7 @@ export class Game {
       format: 'solar-sandbox-space', version: 1,
       system: this.sys.serialize(),
       explorer: this.explorer.serialize(),
+      models: this.models.map((m) => m.serialize()),
       warpIndex: this.warpIndex,
     };
   }
@@ -504,6 +728,14 @@ export class Game {
     }
     this.explorer.updateTides();
     this.hier = this.sys.hierarchy();
+    this.models = [];
+    for (const q of Array.isArray(data.models) ? data.models : []) {
+      const b = this.sys.bodies.find((x) => x.id === q.body);
+      if (!b || !modelMeta(q.key) || !hasSolidSurface(b)) continue;
+      const m = new Model(q.key, b, +q.s || 0, +q.y || 0, clamp(+q.scale || 1, MODEL_MIN / (modelMeta(q.key)?.size || 1), MODEL_MAX / (modelMeta(q.key)?.size || 1)));
+      m.vs = +q.vs || 0; m.vy = +q.vy || 0; m.ang = +q.ang || 0; m.flood = +q.flood || 0;
+      this.models.push(m);
+    }
     this.warpIndex = clamp(+data.warpIndex || 0, 0, WARPS.length - 1);
     this.scene.textures = new (this.scene.textures.constructor)();
     this.scene.selected = null;
@@ -523,6 +755,7 @@ export class Game {
       return [e.clientX - r.left, e.clientY - r.top];
     };
     el.addEventListener('pointerdown', (e) => {
+      sound.unlock();
       try { el.setPointerCapture(e.pointerId); } catch { /* synthetic or already gone */ }
       pts.set(e.pointerId, pos(e));
       if (pts.size === 1) {
@@ -530,7 +763,12 @@ export class Game {
         gesture = { type: 'tap', start: p, last: p, t: performance.now() };
         // A placing tool can claim the press (to drag a planet, say);
         // otherwise a drag still pans the view.
-        if (this.placing) gesture.claim = this.placing.down?.(p) === true;
+        const mOk = !this.placing || this.placing.models?.();
+        const mHit = mOk && !(this.throwMode !== 'look' && this.canGrab(p[0], p[1])) ? this.modelAt(p[0], p[1]) : null;
+        if (mHit) {
+          // A model: drag it around (a tap without moving opens its menu).
+          gesture = { type: 'model', model: mHit, start: p, moved: false };
+        } else if (this.placing) gesture.claim = this.placing.down?.(p) === true;
         else if (this.throwMode !== 'look' && this.canGrab(p[0], p[1])) {
           // On the ground you pick him up at once. In flight (an orbit, say)
           // nothing happens until you actually drag: a tap must not touch
@@ -541,6 +779,7 @@ export class Game {
           if (now) { if (type === 'sling') this.slingStart(p); else this.grab(p); }
         }
       } else if (pts.size === 2) {
+        if (gesture?.type === 'model' && gesture.moved) this.dropModel(gesture.model);
         if (gesture?.type === 'grab' && !gesture.pending) this.release(false);
         if (gesture?.type === 'sling' && !gesture.pending) this.slingEnd(true);
         const [a, b] = [...pts.values()];
@@ -560,6 +799,15 @@ export class Game {
           if (gesture.type === 'sling') this.slingStart(gesture.start); else this.grab(gesture.start);
         }
         if (gesture.type === 'sling') this.slingMove(p); else this.moveHeld(p);
+        return;
+      }
+      if (gesture.type === 'model') {
+        if (!gesture.moved) {
+          if (Math.hypot(p[0] - gesture.start[0], p[1] - gesture.start[1]) < 6) return;
+          gesture.moved = true;
+          this.grabModel(gesture.model, gesture.start);
+        }
+        this.moveModel(gesture.model, p);
         return;
       }
       if (gesture.type === 'settle') return; // a finger left over from a pinch
@@ -598,6 +846,14 @@ export class Game {
         if (this.follow?.type !== 'explorer') this.followExplorer(false);
         return;
       }
+      if (gesture?.type === 'model') {
+        const m = gesture.model;
+        gesture = null;
+        if (m.held) this.dropModel(m);
+        // A plain tap: its menu, over it (the camera stays put).
+        else if (!pts.size) this.emit('modelTap', m);
+        return;
+      }
       if (gesture?.type === 'grab') {
         this.release(gesture.moved);
         gesture = null;
@@ -612,8 +868,12 @@ export class Game {
         const now = performance.now();
         const dbl = now - lastTap < 320 && this.lastTapAt && Math.hypot(p[0] - this.lastTapAt[0], p[1] - this.lastTapAt[1]) < 50;
         const b = this.placing ? null : dbl ? this.pickSurface(p[0], p[1]) : this.pick(p[0], p[1]);
+        const mHit = this.placing ? null : this.modelAt(p[0], p[1]);
         if (this.placing) this.placing.tap(p);
-        else if (this.astroFocus && this.explorer.home && this.canGrab(p[0], p[1])) {
+        else if (mHit) {
+          // A model: its menu opens over it; the camera stays where it is.
+          this.emit('modelTap', mHit);
+        } else if (this.astroFocus && this.explorer.home && this.canGrab(p[0], p[1])) {
           // Tapping him brings the camera back to him.
           this.followExplorer(false);
         } else if (dbl && b) {
@@ -691,10 +951,11 @@ export class Game {
   /** Remember how he was moving when you took him (see throwVelocity). */
   holdStart() {
     const ex = this.explorer;
-    // Taken from the ground (or low air) he turns with the world in your hand;
-    // taken from an orbit he keeps his own velocity to add your flick to.
-    this.heldCorotate = this.groundedOrLow();
-    this.heldV0 = [ex.vx, ex.vy];
+    // In your hand he is held still over the ground below (he turns with
+    // the world), wherever you took him from: so he leaves at exactly the
+    // speed you throw, the same speed the HUD then shows.
+    this.heldCorotate = true;
+    this.heldV0 = null;
   }
   grab(p) {
     const ex = this.explorer;
@@ -881,7 +1142,8 @@ export class Game {
     const w1 = cam.toWorldRel(a[0] + dx, a[1] + dy);
     const wl = Math.hypot(w1[0] - w0[0], w1[1] - w0[1]) || 1;
     const w = this.sys.planarSpin(ex.home);
-    const bx = sl.wasGrounded ? -w * ex.py : sl.vx, by = sl.wasGrounded ? w * ex.px : sl.vy;
+    // From rest over the ground below, so the arrow's speed is the speed he leaves at.
+    const bx = -w * ex.py, by = w * ex.px;
     ex.vx = bx + ((w1[0] - w0[0]) / wl) * sl.speed;
     ex.vy = by + ((w1[1] - w0[1]) / wl) * sl.speed;
     ex.grounded = false; // so the predicted path is drawn

@@ -291,3 +291,28 @@ test('a slow fall through Mars\'s thin air hits the ground fast', () => {
   const vt = Math.sqrt((2 * MASS * 3.71) / (airDensity(b, 0) * CDA));
   assert.ok(vt > 150, `Mars terminal speed ${vt.toFixed(0)}`);
 });
+
+test('you can fall into the Sun: through the glowing surface and down into the plasma', () => {
+  const sys = SolarSystem.real();
+  const sun = sys.get('sun');
+  const ex = new Explorer(sys);
+  ex.orbit(sun, 2000e3, 0);
+  const w = sys.planarSpin(sun);
+  ex.vx = sun.vx - w * ex.py; ex.vy = sun.vy + w * ex.px;
+  let t = 0;
+  while (t < 1500 && ex.alive) { sys.advance(0.5, 100, (h) => { ex.updateTides(); ex.advance(h, h); }); t += 0.5; }
+  assert.ok(ex.alive, 'the dive suit survives');
+  const depth = sun.radius - Math.hypot(ex.px, ex.py);
+  assert.ok(depth > 1000e3, `sank ${(depth / 1e3).toFixed(0)} km below the surface`);
+  // The star's interior: hot and dense at the centre, thin at the top.
+  const c = interiorAt(sun, 1e3), top = interiorAt(sun, sun.radius * 0.9999);
+  assert.ok(c.T > 8e6 && c.T < 2e7, `centre ${c.T.toExponential(2)} K`);
+  assert.ok(c.rho > 3e4 && top.rho < 1e-2);
+  // A real spacesuit is gone the moment it goes under.
+  const ex2 = new Explorer(sys); ex2.suit = 'real';
+  ex2.orbit(sun, 2000e3, 0);
+  ex2.vx = sun.vx - w * ex2.py; ex2.vy = sun.vy + w * ex2.px;
+  t = 0;
+  while (t < 600 && ex2.alive) { sys.advance(0.5, 100, (h) => { ex2.updateTides(); ex2.advance(h, h); }); t += 0.5; }
+  assert.ok(!ex2.alive);
+});

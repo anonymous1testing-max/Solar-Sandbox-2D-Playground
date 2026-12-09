@@ -50,6 +50,9 @@ out vec4 outColor;
 
 const float PI = 3.14159265;
 
+// Height from the map's alpha; on a world with seas, water is flat at sea level.
+float seaLevel(float a) { return uOcean > 0.5 ? max(a, 0.5) : a; }
+
 vec2 uvOf(vec3 nb) {
   float lat = asin(clamp(nb.z, -1.0, 1.0));
   float lon = atan(nb.y, nb.x);
@@ -102,10 +105,12 @@ void main() {
         float lat = asin(clamp(nb.z, -1.0, 1.0));
         float lon = atan(nb.y, nb.x);
         float cl = max(cos(lat), 0.05);
-        float hE = texture(uTex, uv + vec2(uTexel / cl, 0.0)).a;
-        float hW = texture(uTex, uv - vec2(uTexel / cl, 0.0)).a;
-        float hN = texture(uTex, uv - vec2(0.0, uTexel)).a;
-        float hS = texture(uTex, uv + vec2(0.0, uTexel)).a;
+        // Sea is stored as alpha 0; for relief it is flat water at sea level
+        // (0.5), so coasts do not shade as cliffs.
+        float hE = seaLevel(texture(uTex, uv + vec2(uTexel / cl, 0.0)).a);
+        float hW = seaLevel(texture(uTex, uv - vec2(uTexel / cl, 0.0)).a);
+        float hN = seaLevel(texture(uTex, uv - vec2(0.0, uTexel)).a);
+        float hS = seaLevel(texture(uTex, uv + vec2(0.0, uTexel)).a);
         vec3 east = vec3(-sin(lon), cos(lon), 0.0);
         vec3 north = vec3(-sin(lat) * cos(lon), -sin(lat) * sin(lon), cos(lat));
         // (No relief right at the poles, where the map's columns crowd together.)

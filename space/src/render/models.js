@@ -464,7 +464,7 @@ export function drawModels(scene, ctx, sys, models, fx = null) {
 }
 
 const thumbs = new Map();
-/** A picture of a model for the tray (data URL, cached). */
+/** A picture of a model for the tray (a canvas, cached). */
 export function modelThumb(id, S = 112) {
   if (thumbs.has(id)) return thumbs.get(id);
   const meta = MODEL_META.find((q) => q.id === id);
@@ -482,7 +482,6 @@ export function modelThumb(id, S = 112) {
   const c = document.createElement('canvas');
   c.width = c.height = S;
   c.getContext('2d').drawImage(G.canvas, 0, 0);
-  const url = c.toDataURL('image/png');
-  thumbs.set(id, url);
-  return url;
+  thumbs.set(id, c);
+  return c;
 }

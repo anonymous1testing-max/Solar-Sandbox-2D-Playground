@@ -79,6 +79,7 @@ What happens to them:
   its own ground: rocky Mars, regolith on the Moon, sulfur on Io, ice blocks on Europa, rounded ice
   pebbles on Titan. Everything is placed from fixed spots on the world, so it never shifts.
 - Gas and ice giants have no surface: you can dive into them. Near the top, the interior is an ideal-gas atmosphere on a dry adiabat (Jupiter: 1.7 K/km). Deeper down it is an n = 1 polytrope, giving pressure, density, temperature and the gravity of the mass below you. The astronaut sinks through the cloud decks and the supercritical and metallic hydrogen, slowed by implicit drag and held up by buoyancy, until the fluid is as dense as he is (about 700 kg/m³) and he floats. The default dive suit survives anything. The real spacesuit (Astronaut → Suit) burns up on a fast entry and is crushed at 100 bar.
+- Stars have no surface either: land on one (or tap its disk while placing the astronaut) and you start a little above the glowing photosphere and fall in. The interior is a radiative top layer on the star's own surface temperature over an n = 3 polytrope (the standard solar model shape, μ = 0.62): for the Sun, about 1.2 × 10⁷ K and 76 000 kg/m³ at the centre. The HUD names the zone you are in: photosphere, convection zone, radiative zone, core. The plasma glows in the star's own colour: a churning orange through the convection zone, whiter in the radiative zone, white-hot in the core. The dive suit survives it; the real spacesuit is vaporised the moment it goes under.
 - In the sea, Archimedes holds him up by the water he pushes aside, and water drag moves with the
   waves' orbital flow. Hitting the water makes a splash sized by the impact. Left/Right swim and
   Jump kicks. The real spacesuit (700 kg/m³) floats with its head out. The dive suit
@@ -99,7 +100,7 @@ What happens to them:
 | **+ / −** (right, mid-height) | Zoom without pinching: tap for one step (×1.35), or hold to keep zooming, faster the longer you hold (from ×3 a second up to about ×150 a second). They sit just above the Throw / Sling / Look buttons or the sliders button when those show, and stay on the followed astronaut or world |
 | Top bar | Slower, pause and faster time (real time up to about 4 months per second) |
 | **Worlds** | Every body grouped as Sun, inner planets, moons, giant planets, dwarf planets and your creations |
-| **Create** | Opens build mode: a tray of 17 real-looking worlds and 24 3D models along the bottom (each world icon is that world's own generated map on a lit sphere). Pick one and tap anywhere (models: on the ground or the sea). It appears there standing still (no orbit is set for you) and time pauses while the creation panel is open. See *Building worlds* below |
+| **Create** | Opens build mode: a tray with two tabs, *Worlds* (17 real-looking worlds, each icon that world's own generated map on a lit sphere) and *Models* (24 3D models). Every choice in a tab shows at once in a grid, with no sliding; the chevron folds the tray down to its top row for more map. While Create is open (and while altering a world or using the orbit helper) the camera looks straight down on the orbital plane at 90°, so worlds land exactly where you tap and orbits keep their true shape as you drag; the 3D tilt comes back when you press *Done*. Icons are drawn a few milliseconds at a time in idle moments, so the game never stutters while they are made. Pick one and tap anywhere (models: on the ground or the sea). It appears there standing still (no orbit is set for you) and time pauses while the creation panel is open. See *Building worlds* below |
 | 🌐 (left, mid-height) | World editor for the selected world or star: name and colour, upload a picture as its surface map, atmosphere pressure and glow colour, clouds, oceans, mountains and craters, rings, day length and axial tilt, flattening, star temperature |
 | Sliders (right, mid-height) | A drop-down list of the same edits, plus *Alter planet* and *Orbit helper* |
 | **Astronaut** | Land on any world, go back to the astronaut, switch engine |
@@ -238,11 +239,31 @@ churning plasma.
   eccentricity. The world is put at periapsis, with v = √(μ(1+e)/r). The orbit line appears at once,
   with periapsis and apoapsis. After you use the helper once, every new world you place gets its orbit
   straight away. Inclination is always 0°: this sandbox is flat, so all orbits share one plane.
+  Around every star the helper also draws its **habitable zone** (green band; Kopparapu et al. 2013,
+  from the star's luminosity and temperature: 0.95–1.68 AU for the Sun, far closer in for a red dwarf),
+  and a small badge at the top left shows the world's mean temperature, live as you drag it, with
+  *Habitable zone* / *Too hot* / *Too cold* and whether water there would be frozen, liquid or boiling
+  under the air it has.
 - **Dragging planets**: in build mode, select a planet and drag it. Its moons come with it, time pauses,
   and the orbit it will get is drawn live. Let go and it is put in orbit around whatever it was dropped
   beside. Its temperatures follow its new distance from the star.
 - **Alter planet / star**: the same panel for a world that already exists. Changes show live; *Cancel*
   puts everything back.
+  The view can be pinched and zoomed with the world editor or this panel open, and *Adjust position*
+  moves even a world on a locked orbit (it is let go while you move it and locked again on *Apply*).
+- **Upload a picture** (world editor → *Upload texture*): a world map picture (twice as wide as tall)
+  wraps round the globe, and the world is set up to suit what it shows. Pixels are read the way Globe
+  Playground reads a map (blue beating red and green by 5 % is sea; bright grey is ice; the rest is land,
+  sorted into plants, desert, lava and bare rock). Seas and plants give oceans, air, clouds and weather
+  with few craters; mostly ice, a cold thin air; red desert, a thin Mars-like air; glowing lava, fresh
+  ground; grey rock, no air and many craters. For worlds that should be warm or cold the air's greenhouse
+  is tuned so the world is as warm as it looks at its distance from its star, and the editor says what
+  it set and the temperature (and, if its seas would freeze or boil there, to move it into the habitable
+  zone).
+- **Generate from picture**: after uploading, this makes a generated version of the picture: its
+  continents, seas and heights (land height from brightness, sea depth from how dark the blue is) with
+  generated mountains, fractal coasts, shading and the picture's colours on top. The ground you walk on
+  has the same coastline. It is saved with the world; *Random surface* goes back to a fully generated one.
 
 
 
@@ -259,6 +280,8 @@ npm run test:space:e2e     # browser tests on an S23+-sized screen (screenshots 
 | `src/data/bodies.js` | The Solar System catalogue and the build-tray templates |
 | `src/data/design.js` | Turning build choices into bodies: air, scale height, climate from distance |
 | `src/physics/orbits.js` | Orbit helper, Kepler elements, locked orbits, tidal lock |
+| `src/world/habitable.js` | Star luminosity, habitable zone, temperature at a point |
+| `src/world/picture.js` | Reading an uploaded map: conditions to match it and the land reference for *Generate from picture* |
 | `src/render/thumbs.js` | The realistic tray icons |
 | `src/ui/build.js` | Build mode, creation panel, orbit helper, world editor and edit list |
 | `src/physics/system.js` | N-body gravity, merges and the sphere-of-influence hierarchy |

@@ -159,8 +159,15 @@ export class Game {
     if (this.follow) {
       const d = wrapAngle(rotTarget - cam.rot);
       cam.rot = wrapAngle(cam.rot + d * (1 - Math.exp(-dtReal * 6)));
-      const tiltTarget = this.follow.type === 'explorer' ? 0 : this.tilt || 0;
+      const tiltTarget = this.follow.type === 'explorer' || this.flatView ? 0 : this.tilt || 0;
       cam.tilt += (tiltTarget - cam.tilt) * (1 - Math.exp(-dtReal * 5));
+    } else if (this.flatView || this.tiltBack) {
+      // Create mode looks straight down on the orbital plane (90°), so worlds
+      // land where you tap and orbits are drawn and dragged true to shape;
+      // the tilt you had comes back afterwards.
+      const tiltTarget = this.flatView ? 0 : this.tiltBefore ?? this.tilt ?? 0;
+      cam.tilt += (tiltTarget - cam.tilt) * (1 - Math.exp(-dtReal * 5));
+      if (!this.flatView && Math.abs(tiltTarget - cam.tilt) < 1e-3) { cam.tilt = tiltTarget; this.tiltBack = false; }
     }
     if (this.zoomTarget) {
       const k = 1 - Math.exp(-dtReal * 3.5);
@@ -180,7 +187,11 @@ export class Game {
   trackFreeCamera() {
     const cam = this.camera;
     const [cx, cy] = cam.toWorld(cam.w / 2, cam.h / 2);
-    const p = this.sys.primaryAt(cx, cy, this.hier);
+    let p = this.sys.primaryAt(cx, cy, this.hier);
+    // Never ride along with a world that is being moved (placed or altered):
+    // hold the view on what it goes round instead.
+    const moving = this.scene.ghost?.body;
+    if (moving && p === moving) { p = this.hier.get(p)?.parent || null; cam.rebase(p); return; }
     if (!p) return;
     cam.rebase(p);
     if (p.kind === 'star') return;
@@ -504,12 +515,12 @@ export class Game {
       ex.home = body;
       ex.grounded = false;
       const th = toSun + 0.35;
-      const r = body.radius + (body.kind === 'star' ? body.radius : 2000);
+      // (A star: a little above its glowing surface, falling in.)
+      const r = body.radius + (body.kind === 'star' ? Math.max(body.atmo?.H * 4 || 0, 2e5) : 2000);
       ex.px = r * Math.cos(th); ex.py = r * Math.sin(th);
       const w = this.sys.planarSpin(body);
       ex.vx = -w * ex.py; ex.vy = w * ex.px;
-      if (body.kind === 'star') ex.orbit(body, body.radius, th);
-      this.emit('toast', { text: body.kind === 'star' ? `In orbit just above ${body.name}'s surface` : `${body.name} has no solid surface. You are falling into the clouds!`, kind: 'warn' });
+      this.emit('toast', { text: body.kind === 'star' ? `Falling into ${body.name}! The dive suit can take it` : `${body.name} has no solid surface. You are falling into the clouds!`, kind: 'warn' });
     }
     ex.alive = true;
     ex.heat = 0;
@@ -538,18 +549,19 @@ export class Game {
       const d = Math.hypot(P[0] - sx, P[1] - sy);
       if (d <= Math.max(rpx, 10) && rpx - d < hitD) { hit = b; hitD = rpx - d; }
     }
-    if (hit && hit.kind !== 'star') {
+    if (hit) {
       const th = Math.atan2(wy + ry - hit.y, wx + rx - hit.x);
       if (hasSolidSurface(hit)) {
         ex.land(hit, wrapAngle(th - this.sys.planarAngle(hit)));
         this.emit('toast', { text: `Placed on ${hit.name} · gravity ${(hit.gm / hit.radius ** 2).toFixed(2)} m/s²` });
       } else {
         ex.home = hit; ex.grounded = false;
-        const r = hit.radius + 2000;
+        const star = hit.kind === 'star';
+        const r = hit.radius + (star ? Math.max(hit.atmo?.H * 4 || 0, 2e5) : 2000);
         ex.px = r * Math.cos(th); ex.py = r * Math.sin(th);
         const w = this.sys.planarSpin(hit);
         ex.vx = -w * ex.py; ex.vy = w * ex.px;
-        this.emit('toast', { text: `${hit.name} has no solid surface. Falling into the clouds!`, kind: 'warn' });
+        this.emit('toast', { text: star ? `Falling into ${hit.name}! The dive suit can take it` : `${hit.name} has no solid surface. Falling into the clouds!`, kind: 'warn' });
       }
       ex.alive = true; ex.heat = 0; ex.input.thrust = false;
       ex.updateTides();
@@ -861,6 +873,12 @@ export class Game {
       }
       if (gesture?.type === 'sling') {
         this.slingEnd(false);
+        gesture = null;
+        return;
+      }
+      if (gesture?.type === 'tap' && pts.size === 0 && this.tapLock?.()) {
+        // (The world editor is open over the map: pinch and pan move the
+        // view, but a stray tap must not swap the world being edited.)
         gesture = null;
         return;
       }

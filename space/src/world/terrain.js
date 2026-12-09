@@ -15,6 +15,7 @@
 // Heights are metres relative to the body's mean radius.
 
 import { Noise3, periodicNoise1, hash01 } from './noise.js';
+import { refArrays, refHeight, refColor } from './picture.js';
 import { TAU, G, clamp } from '../core/units.js';
 
 // Per-world look and roughness. relief: typical height range (m) at continent
@@ -57,6 +58,7 @@ export function glowColor(T) {
 
 /** Tint of the cloud deck you are in (or null between decks). */
 export function cloudTint(body, p) {
+  if (body.kind === 'star') return null;
   const bar = p / 1e5;
   if (body.kind === 'iceGiant') {
     if (bar > 0.8 && bar < 2.5) return [175, 225, 235];
@@ -74,7 +76,27 @@ export function cloudTint(body, p) {
  * near black by ~10 bar), then the fluid itself starts to glow as it heats
  * past ~1000 K, red to orange to white-hot.
  */
+/**
+ * Inside a star: the colour of the plasma around you. Its own surface colour
+ * at the top, a deep churning orange through the convection zone, brighter
+ * and whiter through the radiative zone, white-hot in the core.
+ */
+export function starColor(body, f) {
+  const base = glowColor(body.temp ? body.temp.day : 5772);
+  const c = ramp([
+    [0.0, [255, 252, 244]],
+    [0.25, mix(base, [255, 246, 228], 0.8)],
+    [0.55, mix(base, [255, 225, 175], 0.55)],
+    [0.713, mix(base, [255, 150, 60], 0.4)],
+    [0.95, mix(base, [255, 120, 40], 0.5)],
+    [0.999, mix(base, [255, 150, 60], 0.25)],
+    [1.0, base],
+  ], f);
+  return c.map((v) => Math.round(v));
+}
+
 function interiorColor(body, alt, sunUp) {
+  if (body.kind === 'star') return starColor(body, 1 + alt / body.radius);
   const { p, T } = interiorAt(body, body.radius + alt);
   const top = skyColor(body, 0, sunUp);
   const light = Math.exp(-Math.max(0, p / 1e5 - 1) / 2.5);
@@ -150,6 +172,11 @@ export class Surface {
     this.sea = !!style.sea || (!!body.ocean && body.kind === 'rocky');
     this.base = body.color ? hexToRgb(body.color) : [128, 128, 128];
     this.circ = TAU * this.R;
+    // "Generate from picture": the continents and seas of an uploaded map.
+    this.ref = this.solid ? refArrays(body.landRef) : null;
+    // Its colours come from the picture, over Earth's sea-and-land palette
+    // (or the world's own colour if it has no seas), not the copied look's.
+    if (this.ref) this.style = { ...this.style, palette: 'custom' };
   }
 
   /** Continent-scale height (m) at a point on the unit sphere. */
@@ -157,6 +184,20 @@ export class Surface {
     const n = this.noise;
     const s = this.style;
     let h;
+    if (this.ref) {
+      // Follow the picture's land and seas; generated hills, ridges and
+      // fractal coasts are added on top, finer than the picture can show.
+      const r = refHeight(this.ref, x, y, z);
+      const fine = n.fbm(x * 6 + 3, y * 6, z * 6, 5);
+      const c = r + fine * 0.07;
+      if (this.sea && c < 0) h = c * 0.9 - 0.04;
+      else {
+        const up = this.sea ? clamp(c * 6, 0, 1) : 1;
+        const mtn = n.ridged(x * 4.4, y * 4.4 + 5, z * 4.4, 5) * up;
+        h = (this.sea ? 0.01 : 0) + c * 0.85 + mtn * (0.15 + 0.45 * Math.max(0, c)) + fine * 0.2;
+      }
+      return h * this.relief;
+    }
     if (this.sea) {
       const c = n.fbm(x * 1.1 + 3, y * 1.1, z * 1.1, 6) - 0.1;
       const land = clamp(c * 6, -1, 1);
@@ -176,7 +217,8 @@ export class Surface {
    * from far away); physics uses the full detail.
    */
   heightAt(phi, minLambda = 0.6) {
-    let h = this.large(Math.cos(phi), Math.sin(phi), 0);
+    const h0 = this.large(Math.cos(phi), Math.sin(phi), 0);
+    let h = h0;
     if (!this.solid) return 0;
     const u = (((phi / TAU) % 1) + 1) % 1; // 0…1 around the world
     // Fine fractal roughness: plains and hilly country alternate.
@@ -191,6 +233,9 @@ export class Surface {
       lambda *= 0.5;
       k++;
     }
+    // A world generated from a picture keeps the picture's coastline: fine
+    // detail roughens the ground but does not drown land or raise islands.
+    if (this.ref && this.sea) h = h0 > 0 ? Math.max(h, 2 + h0 * 0.25) : Math.min(h, -2 + h0 * 0.25);
     if (this.style.craters > 0) h += this.craters(u, Math.max(3, minLambda * 2));
     // Craters dug by impacts (thrown models), kept on the body itself.
     const dn = this.body.dents;
@@ -250,6 +295,11 @@ export class Surface {
     return Math.atan2(dh, 2 * dphi * this.R);
   }
 
+  /** The picture's colour at a point on the unit sphere, if it was generated from one. */
+  refColorAt(x, y, z) {
+    return this.ref ? refColor(this.ref, x, y, z) : null;
+  }
+
   /** Is the ground at height h underwater? */
   isWater(h) {
     return this.sea && h < 0;
@@ -299,7 +349,54 @@ export class Surface {
 
 /** A world you can sink into: gas and ice giants (and custom ones). */
 export function isFluidWorld(body) {
-  return !!body.atmo && body.kind !== 'star' && !hasSolidSurface(body);
+  return !!body.atmo && !hasSolidSurface(body);
+}
+
+// A star's inside: Eddington's standard model, the n = 3 polytrope
+// (θ'' + 2θ'/ξ + θ³ = 0), solved once. ρ = ρc θ³, P = Pc θ⁴ with
+// ρc = 54.18 ρ̄ and Pc = π G α² ρc² (α = R/ξ₁); the mass inside ξ is
+// M (−ξ²θ')/2.018; the temperature is the ideal gas's, μ = 0.62 (ionised
+// hydrogen and helium). The Sun: ~12 million K, 76 g/cm³ and 1.2×10¹⁶ Pa at
+// the centre (the real Sun is denser in its core: 15.7 MK, 150 g/cm³).
+const LE = (() => {
+  const h = 0.002, xi = [0], th = [1], mm = [0];
+  let x = 1e-6, y = 1, z = -x / 3; // θ, θ'
+  const f = (x, y, z) => [z, -(Math.max(y, 0) ** 3) - (2 * z) / x];
+  while (y > 0 && x < 10) {
+    const [a1, b1] = f(x, y, z);
+    const [a2, b2] = f(x + h / 2, y + (h / 2) * a1, z + (h / 2) * b1);
+    const [a3, b3] = f(x + h / 2, y + (h / 2) * a2, z + (h / 2) * b2);
+    const [a4, b4] = f(x + h, y + h * a3, z + h * b3);
+    y += (h / 6) * (a1 + 2 * a2 + 2 * a3 + a4);
+    z += (h / 6) * (b1 + 2 * b2 + 2 * b3 + b4);
+    x += h;
+    xi.push(x); th.push(Math.max(y, 0)); mm.push(-x * x * z);
+  }
+  return { h, xi1: x, th, mm, mT: mm[mm.length - 1] };
+})();
+const MU_STAR = 0.62, M_H = 1.6726e-27, K_B = 1.380649e-23;
+
+function starInterior(body, r) {
+  const a = body.atmo, R = body.radius;
+  const Teff = body.temp ? body.temp.day : 5772;
+  const d = R - r;
+  // Near the top: the photosphere on an adiabat, as in a giant.
+  const s = 1 + d / (3.5 * a.H);
+  const pTop = a.p0 * s ** 3.5, Ttop = Teff * s;
+  const rhoTop = (MU_STAR * M_H * pTop) / (K_B * Ttop);
+  const xi = Math.min(LE.xi1, (LE.xi1 * Math.max(r, 0)) / R);
+  const u = xi / LE.h, i = Math.min(LE.th.length - 2, u | 0), fr = u - i;
+  const th = LE.th[i] + (LE.th[i + 1] - LE.th[i]) * fr;
+  const m = (LE.mm[i] + (LE.mm[i + 1] - LE.mm[i]) * fr) / LE.mT;
+  const G = 6.674e-11;
+  const rhoMean = (3 * body.gm) / (4 * Math.PI * G * R ** 3);
+  const rhoC = 54.18 * rhoMean, al = R / LE.xi1;
+  const pC = Math.PI * G * al * al * rhoC * rhoC;
+  const pPoly = pC * th ** 4, rhoPoly = rhoC * th ** 3;
+  const deep = pPoly > pTop;
+  const p = deep ? pPoly : pTop, rho = deep ? rhoPoly : rhoTop;
+  const T = deep ? Math.max(Teff, (MU_STAR * M_H * p) / (K_B * Math.max(rho, 1e-12))) : Ttop;
+  return { rho, p, T, g: (body.gm * m) / Math.max(r * r, 1), f: r / R };
 }
 
 /** Temperature at the 1 bar level (cloud tops) of a fluid world. */
@@ -323,6 +420,7 @@ function topTemp(body) {
  * (Jupiter: ~24 000 K at the centre).
  */
 export function interiorAt(body, r) {
+  if (body.kind === 'star' && r < body.radius) return starInterior(body, r);
   const a = body.atmo;
   const R = body.radius;
   const T0 = topTemp(body);
@@ -352,8 +450,15 @@ export function interiorAt(body, r) {
 }
 
 /** What you are passing through inside a fluid world, from pressure and temperature. */
-export function interiorLayer(body, p, T) {
+export function interiorLayer(body, p, T, f = 1) {
   const bar = p / 1e5;
+  if (body.kind === 'star') {
+    // The Sun's zones, by fraction of the radius.
+    if (f > 0.9985) return 'Photosphere: the glowing surface';
+    if (f > 0.713) return 'Convection zone: boiling plasma';
+    if (f > 0.25) return 'Radiative zone: light takes 100 000 years to cross it';
+    return 'Core: hydrogen fusing into helium';
+  }
   const ice = body.kind === 'iceGiant';
   if (bar < 0.5) return 'Upper haze';
   if (ice) {
@@ -461,6 +566,13 @@ export function skyColor(body, alt, sunUp) {
   const space = [3, 4, 10];
   if (!a) return space;
   if (alt < 0 && isFluidWorld(body)) return interiorColor(body, alt, sunUp);
+  if (body.kind === 'star') {
+    // Above a star: the glowing chromosphere and corona, fading into space
+    // over a few percent of its radius.
+    const g = glowColor(body.temp ? body.temp.day : 5772);
+    const k = 0.4 + 0.5 * Math.exp(-alt / (a.H * 4));
+    return mix(space, g, k * Math.exp(-alt / (body.radius * 0.03)) + 0.04).map((v) => Math.round(v));
+  }
   // Sky brightness follows the column of air above you (p / p₀): deep blue
   // at airliner height, dark navy at 20 km, black by ~35 km on Earth. Very
   // thin atmospheres (Pluto, Triton) never get a bright sky at all.

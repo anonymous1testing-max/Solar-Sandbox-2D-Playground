@@ -24,7 +24,7 @@ const AIR = {
 
 /** Draw body b (with a finished GlobeTexture) into an RGBA image of size S. */
 export function paintGlobe(b, tex, S, opt = {}) {
-  const img = new Uint8ClampedArray(S * S * 4);
+  const img = opt.img || new Uint8ClampedArray(S * S * 4);
   const star = b.kind === 'star';
   const ring = b.rings;
   const R = S * (star ? 0.3 : ring ? ring.outer > 2 ? 0.21 : 0.3 : 0.42);
@@ -51,7 +51,7 @@ export function paintGlobe(b, tex, S, opt = {}) {
     const y = Math.min(tex.h - 1, Math.max(0, Math.floor(v * tex.h)));
     return map[(y * tex.w + x) * 4 + k];
   };
-  for (let j = 0; j < S; j++) {
+  for (let j = opt.j0 ?? 0, j1 = opt.j1 ?? S; j < j1; j++) {
     for (let i = 0; i < S; i++) {
       const px = (i + 0.5 - cx) / R, py = -(j + 0.5 - cy) / R;
       // Flattened worlds: squash along the projected pole.
@@ -141,33 +141,77 @@ export function paintGlobe(b, tex, S, opt = {}) {
   return img;
 }
 
-/** Data URL of a template's icon, or null in environments without a canvas. */
+/**
+ * Icons are made in small slices in idle moments (a few milliseconds at a
+ * time), so the game never stutters while they are drawn. Each icon is a
+ * canvas, put straight into the page: nothing is encoded or decoded.
+ */
+const idle = (fn) => (typeof requestIdleCallback === 'function'
+  ? requestIdleCallback(fn, { timeout: 250 })
+  : setTimeout(() => fn({ timeRemaining: () => 6, didTimeout: false }), 16));
+
+function job(t, S) {
+  const spec = specFromDesign(designFromTemplate(t));
+  const b = makeBody({ ...spec, id: `thumb-${t.id}`, seed: (t.id.length * 7919 + t.id.charCodeAt(0) * 131) >>> 0 });
+  return { t, S, b, tex: new GlobeTexture(b, 256), img: new Uint8ClampedArray(S * S * 4), row: 0 };
+}
+
+/** Do up to `ms` of work on a job; returns the canvas once it is finished. */
+function advance(j, ms) {
+  const end = performance.now() + ms;
+  while (!j.tex.done && performance.now() < end) j.tex.work(Math.max(1, end - performance.now()));
+  while (j.tex.done && j.row < j.S && performance.now() < end) {
+    paintGlobe(j.b, j.tex, j.S, { img: j.img, j0: j.row, j1: Math.min(j.S, j.row + 8) });
+    j.row += 8;
+  }
+  if (j.row < j.S) return null;
+  const c = document.createElement('canvas');
+  c.width = c.height = j.S;
+  c.getContext('2d').putImageData(new ImageData(j.img, j.S, j.S), 0, 0);
+  return c;
+}
+
+/** A template's icon as a canvas (made now, in one go), or null without a canvas. */
 export function thumbOf(t, S = 112) {
   const key = `${t.id}@${S}`;
   if (cache.has(key)) return cache.get(key);
   if (typeof document === 'undefined') return null;
-  const spec = specFromDesign(designFromTemplate(t));
-  const b = makeBody({ ...spec, id: `thumb-${t.id}`, seed: (t.id.length * 7919 + t.id.charCodeAt(0) * 131) >>> 0 });
-  const tex = new GlobeTexture(b, 256);
-  let guard = 0;
-  while (!tex.work(1000) && guard++ < 50) { /* generate it all now */ }
-  const c = document.createElement('canvas');
-  c.width = S; c.height = S;
-  const ctx = c.getContext('2d');
-  ctx.putImageData(new ImageData(paintGlobe(b, tex, S), S, S), 0, 0);
-  const url = c.toDataURL('image/png');
-  cache.set(key, url);
-  return url;
+  const j = job(t, S);
+  let c = null;
+  for (let n = 0; n < 1000 && !c; n++) c = advance(j, 1000);
+  cache.set(key, c);
+  return c;
 }
 
-/** Make icons one at a time in idle moments, calling back as each is ready. */
-export function thumbsLater(list, S, onReady) {
-  let i = 0;
-  const next = () => {
-    if (i >= list.length) return;
-    const t = list[i++];
-    try { onReady(t, thumbOf(t, S)); } catch { /* keep the coloured dot */ }
-    setTimeout(next, 0);
+/**
+ * Make icons in idle slices, calling back with each finished canvas. Then
+ * runs `after` (more work for the same idle time, e.g. the model pictures),
+ * a few milliseconds at a time until it returns false.
+ */
+export function thumbsLater(list, S, onReady, after) {
+  let i = 0, cur = null;
+  const tick = (dl) => {
+    // One slice: at most 8 ms (4 ms when the browser had no idle time to give).
+    const end = performance.now() + (dl.didTimeout ? 4 : Math.min(8, dl.timeRemaining()));
+    const budget = () => end - performance.now();
+    let ms = budget();
+    while (ms > 1) {
+      if (!cur) {
+        if (i >= list.length) {
+          if (!after || after() === false) return;
+          ms = budget(); continue;
+        }
+        const t = list[i++];
+        const key = `${t.id}@${S}`;
+        if (cache.has(key)) { onReady(t, cache.get(key)); continue; }
+        try { cur = job(t, S); } catch { continue; }
+      }
+      let c = null;
+      try { c = advance(cur, ms); } catch { cur = null; continue; }
+      if (c) { cache.set(`${cur.t.id}@${S}`, c); onReady(cur.t, c); cur = null; }
+      ms = budget();
+    }
+    idle(tick);
   };
-  setTimeout(next, 30);
+  idle(tick);
 }

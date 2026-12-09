@@ -86,6 +86,7 @@ export function makeBody(spec) {
     // picture (data URL), terrain relief and crater scale factors.
     flatten: spec.flatten || 0,
     texture: spec.texture || null,
+    landRef: spec.landRef || null, // continents read from a picture (see world/picture.js)
     relief: spec.relief ?? 1,
     craters: spec.craters ?? 1,
     cloudCover: spec.cloudCover || 0, // custom cloud deck, 0..1 of the sky
@@ -353,7 +354,7 @@ export class SolarSystem {
         x: b.x, y: b.y, vx: b.vx, vy: b.vy, tilt: b.tilt / DEG, rotH: b.rotH, spin0: b.spin0,
         atmo: b.atmo, temp: b.temp, color: b.color, ocean: b.ocean, clouds: b.clouds,
         rings: b.rings, seed: b.seed, blurb: b.blurb, custom: b.custom,
-        rails: b.rails, tidal: b.tidal, spinRate: b.spinRate, flatten: b.flatten, texture: b.texture,
+        rails: b.rails, tidal: b.tidal, spinRate: b.spinRate, flatten: b.flatten, texture: b.texture, landRef: b.landRef || undefined,
         relief: b.relief, craters: b.craters, cloudCover: b.cloudCover, seaState: b.seaState, atmoColor: b.atmoColor, look: b.look,
         dents: b.dents?.length ? b.dents : undefined,
       })),

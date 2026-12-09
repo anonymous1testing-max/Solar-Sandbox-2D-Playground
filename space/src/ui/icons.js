@@ -18,6 +18,7 @@ export const ICONS = {
   left: wrap('<path d="M15 5l-7 7 7 7"/>'),
   right: wrap('<path d="M9 5l7 7-7 7"/>'),
   up: wrap('<path d="M5 15l7-7 7 7"/>'),
+  down: wrap('<path d="M5 9l7 7 7-7"/>'),
   flame: wrap('<path d="M12 3c2 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-5 3-7 1 2 2 3 3 3 0-2-1-4 0-7z"/>'),
   target: wrap('<circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'),
   land: wrap('<path d="M12 3v11M7 9l5 5 5-5"/><path d="M3 20h18"/>'),

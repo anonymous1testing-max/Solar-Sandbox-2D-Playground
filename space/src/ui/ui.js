@@ -137,6 +137,7 @@ export class UI {
     this.toasts = h('div', { id: 'toasts' });
     this.sheetEl = h('div', { id: 'sheet', class: 'hidden', role: 'dialog' });
     this.scrim = h('div', { id: 'scrim', class: 'hidden', onclick: () => this.closeSheet() });
+    this.game.tapLock = () => this.sheet === 'world';
     this.root.append(this.top, this.hud, this.card, this.controls, this.throwSwitch, this.zoomEl, this.nav, this.placebar, this.toasts, this.scrim, this.sheetEl);
     setInterval(() => this.tick(), 100);
   }
@@ -191,6 +192,24 @@ export class UI {
     const land = window.innerWidth > window.innerHeight && window.innerHeight <= 520;
     const shown = (el) => el && !el.classList.contains('hidden') && el.offsetParent;
     const rail = shown(this.throwSwitch) ? this.throwSwitch : null;
+    z.style.right = '';
+    // The world editor, the creation panel and the orbit helper leave the map
+    // usable: keep + / − just above (or, in landscape, beside) them.
+    const panel = ['build-panel', 'orbit-helper'].map((id) => document.getElementById(id)).find((el) => shown(el));
+    const over = this.sheet && this.sheetEl.classList.contains('lift') ? this.sheetEl : panel;
+    // Above a sheet only when it is placed clear of it (not over the menu, say).
+    z.classList.toggle('over-sheet', !!over);
+    if (over) {
+      const r = over.getBoundingClientRect();
+      if (land) {
+        z.style.right = `${Math.round(window.innerWidth - r.left + 10)}px`;
+        z.style.top = ''; z.style.transform = '';
+      } else {
+        z.style.top = `${Math.max(70, Math.round(r.top - 12 - z.offsetHeight))}px`;
+        z.style.transform = 'none';
+      }
+      return;
+    }
     if (land) {
       // Landscape: under the Throw / Sling / Look buttons when they show.
       if (!rail) { z.style.top = ''; z.style.transform = ''; return; }
@@ -308,6 +327,7 @@ export class UI {
   tick() {
     const g = this.game;
     this.placeZoom();
+    this.build?.tickTemp();
     const d = g.date();
     this.dateEl.textContent = d.toISOString().slice(0, 16).replace('T', ' ');
     const w = g.warp;
@@ -363,7 +383,7 @@ export class UI {
     if (inside && !ex.held) title = vs < 0.5 && inside.rho > 300 ? `Floating inside ${b.name}` : `Diving into ${b.name}`;
     const rows = [
       [title, ''],
-      ['Altitude', hasSolidSurface(b) || alt > 0 ? fmtDistance(Math.max(0, alt)) : `${fmtDistance(-alt)} below cloud tops`],
+      ['Altitude', hasSolidSurface(b) || alt > 0 ? fmtDistance(Math.max(0, alt)) : `${fmtDistance(-alt)} below ${b.kind === 'star' ? 'the surface' : 'cloud tops'}`],
       ['Speed', fmtSpeed(vs)],
       ['Gravity', `${gl.toFixed(gl < 1 ? 3 : 2)} m/s² · ${(gl / G0).toFixed(2)} g`],
       ['Feels like', `${ex.grounded ? (gl / G0).toFixed(2) : ex.gForce.toFixed(2)} g`],
@@ -374,7 +394,7 @@ export class UI {
       const gi = inside.g;
       rows[3] = ['Gravity', `${gi.toFixed(gi < 1 ? 3 : 2)} m/s² · ${(gi / G0).toFixed(2)} g`];
       rows.push(['Density', `${inside.rho < 10 ? inside.rho.toFixed(2) : Math.round(inside.rho)} kg/m³`]);
-      rows.push(['Layer', interiorLayer(b, inside.p, inside.T)]);
+      rows.push(['Layer', interiorLayer(b, inside.p, inside.T, inside.f)]);
     }
     if (!ex.grounded && !inside) {
       const o = ex.orbitInfo();
@@ -410,7 +430,7 @@ export class UI {
     const grid = h('div', { class: 'hud-grid' });
     for (const [k, v] of cells) grid.append(h('div', { class: 'cell' }, h('span', { class: 'k' }, k), h('span', { class: 'v' }, v)));
     this.hud.append(grid);
-    if (inside) this.hud.append(h('div', { class: 'hud-note' }, interiorLayer(b, inside.p, inside.T)));
+    if (inside) this.hud.append(h('div', { class: 'hud-note' }, interiorLayer(b, inside.p, inside.T, inside.f)));
   }
 
   // ---- selected body card --------------------------------------------

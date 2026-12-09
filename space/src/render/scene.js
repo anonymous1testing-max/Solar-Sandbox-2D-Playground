@@ -15,8 +15,9 @@ import { clamp, TAU } from '../core/units.js';
 import { GlobeRenderer, viewMatrix } from './globe.js';
 import { TextureStore } from './textures.js';
 import { surfaceOf } from '../physics/explorer.js';
-import { hasSolidSurface, skyColor, atmosphereTop, isFluidWorld, interiorAt, cloudTint, glowColor } from '../world/terrain.js';
+import { hasSolidSurface, skyColor, atmosphereTop, isFluidWorld, interiorAt, cloudTint, glowColor, starColor } from '../world/terrain.js';
 import { hash01 } from '../world/noise.js';
+import { habitableZone } from '../world/habitable.js';
 import { drawClouds } from './clouds.js';
 import { waterFrame, drawWaterBack, drawWaterFront } from './water.js';
 import { drawModels } from './models.js';
@@ -113,7 +114,7 @@ export class Scene {
       const d = Math.hypot(cx + rx - b.x, cy + ry - b.y);
       const alt = d - b.radius;
       // Below −12 km you are inside the world, not standing in its air.
-      if (alt < -12e3 && b.kind !== 'gas' && b.kind !== 'iceGiant') continue;
+      if (alt < -12e3 && b.kind !== 'gas' && b.kind !== 'iceGiant' && b.kind !== 'star') continue;
       if (alt < -b.radius * 0.2 && !isFluidWorld(b)) continue;
       if (alt > atmosphereTop(b)) continue;
       if (alt < bestAlt) { bestAlt = alt; best = b; }
@@ -148,9 +149,11 @@ export class Scene {
       const sk = skyColor(b, alt, sunUp).map((v) => v / 255);
       this.skyRgb = skyColor(b, 0, sunUp);
       // Inside a giant, "down" is towards the hotter, darker (or glowing) depths.
-      const hz = inside
-        ? skyColor(b, alt - b.atmo.H, sunUp).map((v) => v / 255)
-        : skyColor(b, Math.max(0, alt - b.atmo.H), sunUp).map((v) => Math.min(1, (v / 255) * 1.1 + 0.03));
+      const hz = b.kind === 'star'
+        ? (inside ? starColor(b, Math.max(0, 1 + (alt - b.radius * 0.05) / b.radius)) : glowColor(b.temp ? b.temp.day : 5772)).map((v) => v / 255)
+        : inside
+          ? skyColor(b, alt - b.atmo.H, sunUp).map((v) => v / 255)
+          : skyColor(b, Math.max(0, alt - b.atmo.H), sunUp).map((v) => Math.min(1, (v / 255) * 1.1 + 0.03));
       // Fade the sky in smoothly as you zoom down to the ground: none while the
       // whole globe fits on screen, full once it is ~5× wider than the screen.
       const rpx = b.radius * cam.scale;
@@ -455,6 +458,7 @@ export class Scene {
     const c0 = Math.cos(-spin), s0 = Math.sin(-spin);
     const fx = rx * c0 - ry * s0, fy = rx * s0 + ry * c0; // body-fixed
     const reach = Math.hypot(cam.w, cam.h) / cam.scale / 2;
+    if (b.kind === 'star') return this.drawPlasmaCells(ctx, sys, b, fx, fy, reach, spin);
     const { p, T } = interiorAt(b, Math.hypot(rx, ry));
     const tint = cloudTint(b, p);
     const glow = clamp((T - 900) / 3000, 0, 1);
@@ -500,6 +504,62 @@ export class Scene {
         }
       }
       ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Inside a star: soft glowing plasma cells (convection granules near the
+   * top, a finer even glow deeper down) at two scales that blend as you zoom,
+   * each slowly brightening and dimming. One cached sprite, drawn additively.
+   */
+  drawPlasmaCells(ctx, sys, b, fx, fy, reach, spin) {
+    const cam = this.camera;
+    const f = Math.hypot(fx, fy) / b.radius;
+    const col = starColor(b, f);
+    const key = col.join(',');
+    if (this.cellKey !== key) {
+      const c = this.cellSprite || (this.cellSprite = document.createElement('canvas'));
+      c.width = c.height = 64;
+      const x = c.getContext('2d');
+      x.clearRect(0, 0, 64, 64);
+      const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+      const hot = col.map((v) => Math.min(255, Math.round(v * 0.5 + 140)));
+      g.addColorStop(0, `rgba(${hot.join(',')},0.9)`);
+      g.addColorStop(0.45, `rgba(${key},0.45)`);
+      g.addColorStop(1, `rgba(${key},0)`);
+      x.fillStyle = g;
+      x.fillRect(0, 0, 64, 64);
+      this.cellKey = key;
+    }
+    const conv = f > 0.713 ? 1 : 0.45; // the convection zone churns harder
+    const t = sys.t;
+    const lv = Math.log2(cam.span / 5);
+    const base = Math.floor(lv), frac = lv - base;
+    const P = [0, 0];
+    const cs = Math.cos(spin), ss = Math.sin(spin);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const [level, wgt] of [[base, 1 - frac], [base + 1, 1]]) {
+      const L = 2 ** level;
+      const i0 = Math.floor((fx - reach) / L), i1 = Math.floor((fx + reach) / L);
+      const j0 = Math.floor((fy - reach) / L), j1 = Math.floor((fy + reach) / L);
+      if ((i1 - i0 + 1) * (j1 - j0 + 1) > 900) continue;
+      const size = L * cam.scale * 1.5;
+      // A cell lives for roughly as long as sound takes to cross it.
+      const life = clamp(L / 7000, 0.5, 600);
+      for (let i = i0; i <= i1; i++) {
+        for (let j = j0; j <= j1; j++) {
+          const ph = hash01(i, j, level * 7 + 3);
+          const a = wgt * conv * 0.22 * (0.5 + 0.5 * Math.sin(TAU * (t / life + ph)));
+          if (a < 0.02) continue;
+          const hx = (i + hash01(i, j, level * 7 + 1)) * L, hy = (j + hash01(j, i, level * 7 + 2)) * L;
+          cam.toScreen(b, hx * cs - hy * ss, hx * ss + hy * cs, P);
+          if (P[0] < -size || P[1] < -size || P[0] > cam.w + size || P[1] > cam.h + size) continue;
+          ctx.globalAlpha = a;
+          ctx.drawImage(this.cellSprite, P[0] - size / 2, P[1] - size / 2, size, size);
+        }
+      }
     }
     ctx.restore();
   }
@@ -756,11 +816,52 @@ export class Scene {
    * as it would fly from here (with periapsis and apoapsis), and an arrow
    * for its starting velocity.
    */
+  /** A star's habitable zone: a soft green band with dashed edges. */
+  drawHabitable(ctx, star) {
+    const cam = this.camera;
+    const { inner, outer } = habitableZone(star);
+    const [cx, cy] = cam.toScreen(star, 0, 0);
+    const ri = inner * cam.scale, ro = outer * cam.scale, k = Math.max(0.05, Math.cos(cam.tilt));
+    if (ro < 4) return;
+    // Nearest and farthest screen points from the star (ignoring the tilt).
+    const nx = clamp(cx, 0, cam.w), ny = clamp(cy, 0, cam.h);
+    const dmin = Math.hypot(nx - cx, ny - cy);
+    const dmax = Math.max(Math.hypot(cx, cy), Math.hypot(cam.w - cx, cy), Math.hypot(cx, cam.h - cy), Math.hypot(cam.w - cx, cam.h - cy));
+    if (dmax < ri || dmin > ro) return; // the band is off screen
+    ctx.save();
+    ctx.fillStyle = 'rgba(70,215,120,0.13)';
+    if (dmin > ri && dmax < ro) {
+      ctx.fillRect(0, 0, cam.w, cam.h); // the whole view is inside it
+    } else {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, ro, ro * k, 0, 0, TAU);
+      ctx.ellipse(cx, cy, ri, ri * k, 0, 0, TAU, true);
+      ctx.fill('evenodd');
+      ctx.strokeStyle = 'rgba(110,230,150,0.6)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 6]);
+      for (const r of [ri, ro]) { if (r > 2) { ctx.beginPath(); ctx.ellipse(cx, cy, r, r * k, 0, 0, TAU); ctx.stroke(); } }
+      ctx.setLineDash([]);
+      // A label on the band, above the star (or wherever the band crosses the view).
+      const rm = (ri + ro) / 2;
+      let lx = cx, ly = cy - rm * k;
+      if (ly < 70 || ly > cam.h - 40 || lx < 40 || lx > cam.w - 40) { lx = cx; ly = cy + rm * k; }
+      if (ly > 70 && ly < cam.h - 40 && lx > 40 && lx < cam.w - 40) {
+        ctx.font = '600 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(150,240,170,0.95)';
+        ctx.fillText('Habitable zone', lx, ly + 4);
+      }
+    }
+    ctx.restore();
+  }
+
   drawGhost(ctx, sys, gh) {
     const cam = this.camera;
     const b = gh.body;
     const [sx, sy] = cam.toScreen(b, 0, 0);
     const rpx = b.radius * cam.scale;
+    if (gh.hz) for (const s of gh.hz) this.drawHabitable(ctx, s);
     const fr = gh.frame;
     if (fr) {
       const rx = b.x - fr.x, ry = b.y - fr.y, vx = b.vx - fr.vx, vy = b.vy - fr.vy;

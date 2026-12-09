@@ -141,8 +141,11 @@ export class GlobeTexture {
           const hgt = s.large(x, y, z);
           const detail = n.noise(x * 40, y * 40, z * 40) * 0.5 + 0.5;
           c = s.color(hgt, lat, detail);
+          // Generated from a picture: take on its colours, keep the generated shading.
+          const rc = s.ref && s.refColorAt(x, y, z);
+          if (rc) c = mix(c, rc.map((v) => Math.min(255, v * (0.85 + detail * 0.3))), s.sea && hgt < 0 ? 0.35 : 0.6);
           // Crater-like speckle on airless worlds, so they read as cratered from orbit.
-          if (s.style.craters > 0.1) {
+          if (s.style.craters > 0.1 && !(s.sea && hgt < 0)) {
             const cr = n.noise(x * 25 + 9, y * 25, z * 25);
             if (cr > 0.45) c = mix(c, [255, 255, 255], (cr - 0.45) * 1.2);
             if (cr < -0.5) c = mix(c, [0, 0, 0], (-cr - 0.5) * 1.2);

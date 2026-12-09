@@ -187,6 +187,66 @@ await test('build tray: real-looking worlds, tap anywhere to place one standing 
   assert(after.r < b.r * 0.97 && after.v > 1000, `and it falls toward the Sun ${JSON.stringify(after)}`);
 });
 
+await test('create tray: every world and model is on screen at once, no sliding', async (page) => {
+  await openBuild(page);
+  const vis = (grid) => ev(page, (g) => {
+    const out = [];
+    for (const el of document.querySelectorAll(`[data-grid="${g}"] .tray-item`)) {
+      const r = el.getBoundingClientRect();
+      out.push(r.width > 40 && r.height > 40 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight
+        && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.tray-item') === el);
+    }
+    return out;
+  }, grid);
+  const w = await vis('worlds');
+  assert(w.length === 17 && w.every(Boolean), `all 17 worlds visible and tappable: ${w}`);
+  await page.click('#tray-tab-models');
+  const m = await vis('models');
+  assert(m.length >= 24 && m.every(Boolean), `all models visible and tappable: ${m}`);
+  await page.waitForFunction(() => document.querySelectorAll('#build-tray .tray-item .pic.ready canvas').length >= 41, null, { timeout: 30000 });
+  await page.screenshot({ path: path.join(shots, 'b0-tray-models.png') });
+  // Picking a world jumps back to its tab; the hint sits just above the tray.
+  await page.click('#tray-tab-worlds');
+  await page.click('[data-template="gas"]');
+  const hint = await page.$eval('#build-hint', (e) => e.getBoundingClientRect().bottom);
+  const top = await page.$eval('#build-tray', (e) => e.getBoundingClientRect().top);
+  assert(hint <= top && hint > top - 40, `hint just above the tray (${hint} vs ${top})`);
+  // Fold it down to one row for more map, and back.
+  await page.click('#tray-fold');
+  const hf = await page.$eval('#build-tray', (e) => e.getBoundingClientRect().height);
+  assert(hf < 70 && await page.isHidden('[data-template="gas"]'), `folded ${hf}`);
+  await page.click('#tray-fold');
+  assert(await page.isVisible('[data-template="gas"]'), 'unfolded');
+});
+
+await test('create and the orbit helper look straight down (90°); the 3D tilt comes back after', async (page) => {
+  const tilt = () => ev(page, () => window.__space.game.camera.tilt * 180 / Math.PI);
+  await wait(page, 1500);
+  assert(await tilt() > 50, `tilted 3D view to start with: ${await tilt()}`);
+  await openBuild(page);
+  await wait(page, 1500);
+  assert(Math.abs(await tilt()) < 1, `flat in Create: ${await tilt()}`);
+  await page.click('[data-template="super"]');
+  await page.mouse.click(300, 250);
+  await page.click('#bp-helper');
+  await wait(page, 300);
+  assert(Math.abs(await tilt()) < 1, `flat with the helper open: ${await tilt()}`);
+  // Dragging the new world around the star keeps it under the finger.
+  const at = async () => ev(page, () => { const g = window.__space.game, b = window.__space.ui.build.ghost.body; return g.camera.toScreen(b, 0, 0); });
+  const p0 = await at();
+  await page.mouse.move(p0[0], p0[1]); await page.mouse.down();
+  await page.mouse.move(p0[0] - 40, p0[1] + 120, { steps: 8 }); await page.mouse.up();
+  await wait(page, 100);
+  const p1 = await at();
+  assert(Math.hypot(p1[0] - (p0[0] - 40), p1[1] - (p0[1] + 120)) < 6, `world follows the finger ${JSON.stringify([p0, p1])}`);
+  await page.screenshot({ path: path.join(shots, 'b3a-helper-flat.png') });
+  await page.click('#oh-ok');
+  await page.click('#bp-cancel');
+  await page.click('#build-done');
+  await wait(page, 1500);
+  assert(await tilt() > 50, `3D tilt back after Done: ${await tilt()}`);
+});
+
 await test('orbit helper: stable orbit, the line shows before launch and is reused for the next world', async (page) => {
   await openBuild(page);
   await page.click('[data-template="super"]');
@@ -219,7 +279,6 @@ await test('orbit helper: stable orbit, the line shows before launch and is reus
 await test('orbit helper: binary parents, retrograde, eccentric, locked orbit and tidal lock', async (page) => {
   await openBuild(page, 6);
   // A red dwarf companion for the Sun.
-  await page.locator('.tray-scroll').evaluate((el) => { el.scrollLeft = el.scrollWidth; });
   await page.click('[data-template="reddwarf"]');
   await page.mouse.click(250, 380);
   await page.click('#bp-helper');
@@ -227,7 +286,6 @@ await test('orbit helper: binary parents, retrograde, eccentric, locked orbit an
   await page.click('#bp-launch');
   // A planet circling both stars, backwards, on a locked eccentric orbit, tidally locked.
   await page.click('[data-template="reddwarf"]');
-  await page.locator('.tray-scroll').evaluate((el) => { el.scrollLeft = 0; });
   await page.click('[data-template="desert"]');
   await page.mouse.click(40, 160);
   await page.click('#bp-helper');
@@ -305,11 +363,6 @@ await test('globe button: world editor; sliders button: the same edits as a list
   await wait(page, 300);
   const secs = await page.$$eval('#sheet [data-sec]', (els) => els.map((e) => e.dataset.sec));
   assert(secs.length >= 9 && secs.includes('texture') && secs.includes('air'), secs.join());
-  // Thick air, rings, flattening, tilt.
-  await page.$eval('#we-pressure', (el) => { el.value = String(Math.log10(5)); el.dispatchEvent(new Event('input')); });
-  await page.click('#we-rings');
-  await page.$eval('#we-flatten', (el) => { el.value = '0.15'; el.dispatchEvent(new Event('input')); });
-  await page.$eval('#we-tilt', (el) => { el.value = '40'; el.dispatchEvent(new Event('input')); });
   // Upload a picture as its map.
   const png = Buffer.from((await ev(page, () => {
     const c = document.createElement('canvas'); c.width = 256; c.height = 128; const x = c.getContext('2d');
@@ -318,6 +371,14 @@ await test('globe button: world editor; sliders button: the same edits as a list
   })).split(',')[1], 'base64');
   await page.setInputFiles('#we-file', { name: 'map.png', mimeType: 'image/png', buffer: png });
   await page.waitForFunction(() => /^data:image\/jpeg/.test(window.__space.game.sys.get('mars').texture || ''), null, { timeout: 5000 });
+  // The picture shows seas and plants, so the world is set up to match it.
+  const fit = await ev(page, () => { const b = window.__space.game.sys.get('mars'); return { ocean: b.ocean, bar: b.atmo && b.atmo.p0 / 101325, cc: b.cloudCover, say: document.getElementById('we-tex-status').textContent, btn: document.getElementById('we-untexture').textContent }; });
+  assert(fit.ocean && fit.bar > 0.3 && fit.cc > 0.2 && /Set up for seas and land/.test(fit.say) && /Generate from picture/.test(fit.btn), JSON.stringify(fit));
+  // Thick air, rings, flattening, tilt.
+  await page.$eval('#we-pressure', (el) => { el.value = String(Math.log10(5)); el.dispatchEvent(new Event('input')); });
+  await page.click('#we-rings');
+  await page.$eval('#we-flatten', (el) => { el.value = '0.15'; el.dispatchEvent(new Event('input')); });
+  await page.$eval('#we-tilt', (el) => { el.value = '40'; el.dispatchEvent(new Event('input')); });
   await wait(page, 2500);
   await page.screenshot({ path: path.join(shots, 'b8-world-editor.png') });
   const b = await ev(page, () => { const b = window.__space.game.sys.get('mars'); return { p: b.atmo.p0, rings: !!b.rings, f: b.flatten, tilt: b.tilt * 180 / Math.PI }; });
@@ -326,7 +387,39 @@ await test('globe button: world editor; sliders button: the same edits as a list
   const saved = await ev(page, () => JSON.stringify(window.__space.game.serialize()));
   await ev(page, (s) => window.__space.game.load(JSON.parse(s)), saved);
   const c = await ev(page, () => { const b = window.__space.game.sys.get('mars'); return { cc: b.cloudCover, tex: !!b.texture, f: b.flatten, rings: !!b.rings }; });
-  assert(c.cc === 0.6 && c.tex && c.f === 0.15 && c.rings, `saved ${JSON.stringify(c)}`);
+  assert(c.cc > 0.2 && c.tex && c.f === 0.15 && c.rings, `saved ${JSON.stringify(c)}`);
+});
+
+await test('picture → "Generate from picture": a generated world with the same land and seas', async (page) => {
+  await ev(page, () => { const g = window.__space.game; g.select(g.sys.get('mars')); });
+  await wait(page, 200);
+  await page.click('#btn-world');
+  await wait(page, 300);
+  // Left half sea, right half green land with a bright (high) middle.
+  const png = Buffer.from((await ev(page, () => {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 128; const x = c.getContext('2d');
+    x.fillStyle = '#143c8c'; x.fillRect(0, 0, 128, 128);
+    x.fillStyle = '#3c7a32'; x.fillRect(128, 0, 128, 128);
+    x.fillStyle = '#a0a878'; x.fillRect(176, 40, 32, 48);
+    return c.toDataURL('image/png');
+  })).split(',')[1], 'base64');
+  await page.setInputFiles('#we-file', { name: 'map.png', mimeType: 'image/png', buffer: png });
+  await page.waitForFunction(() => /Set up for/.test(document.getElementById('we-tex-status')?.textContent || ''), null, { timeout: 5000 });
+  await page.click('#we-untexture');
+  await page.waitForFunction(() => !!window.__space.game.sys.get('mars').landRef, null, { timeout: 5000 });
+  const r = await ev(page, () => {
+    const b = window.__space.game.sys.get('mars');
+    const s = window.__space.surfaceOf(b);
+    // Picture longitude −90° (sea) and +90° (land), on the equator.
+    return { tex: !!b.texture, ocean: b.ocean, sea: s.large(0, -1, 0), land: s.large(0, 1, 0), btn: document.getElementById('we-untexture').textContent };
+  });
+  assert(!r.tex && r.ocean && r.sea < 0 && r.land > 0 && /Random surface/.test(r.btn), JSON.stringify(r));
+  await wait(page, 2500);
+  await page.screenshot({ path: path.join(shots, 'b8b-generated-from-picture.png') });
+  // It saves.
+  const saved = await ev(page, () => JSON.stringify(window.__space.game.serialize()));
+  await ev(page, (s) => window.__space.game.load(JSON.parse(s)), saved);
+  assert(await ev(page, () => !!window.__space.game.sys.get('mars').landRef), 'land reference saved');
 });
 
 await test('alter planet: change it live, Cancel puts it back, Apply keeps it', async (page) => {
@@ -810,6 +903,7 @@ await test('3D models: pick one in Create, tap to put it down, tap it for a size
   await ev(page, () => { const g = window.__space.game; g.zoomTarget = null; g.camera.scale = g.camera.w / 120; });
   await wait(page, 500);
   await page.click('#nav-create');
+  await page.click('#tray-tab-models');
   await page.click('[data-template="model:house"]');
   const hint = await page.textContent('#build-hint');
   assert(/House/.test(hint), `hint: ${hint}`);
@@ -986,6 +1080,97 @@ await test('landscape layout', async (page) => {
   await assertLayout(page, '#top .btn, #nav .btn, #controls .btn, #throw-mode .btn');
   await page.screenshot({ path: path.join(shots, '10-landscape-mars.png') });
 }, { width: 832, height: 384 });
+
+await test('editing a placed (locked) planet: pinch zooms with the editor open, Adjust position follows the finger', async (page) => {
+  const cdp = await page.context().newCDPSession(page);
+  const span = () => ev(page, () => window.__space.game.camera.span);
+  const pinch = async (cx, cy, from, to) => {
+    const tp = (d) => [{ x: cx - d / 2, y: cy, id: 1 }, { x: cx + d / 2, y: cy, id: 2 }];
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: tp(from) });
+    for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: tp(from + ((to - from) * i) / 10) }); await wait(page, 16); }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await wait(page, 400);
+  };
+  await ev(page, () => { const g = window.__space.game; g.followBody(g.sys.get('sun'), false); g.camera.scale = Math.min(g.camera.w, g.camera.h) / (3.6 * 1.495978707e11); g.zoomTarget = null; g.select(null); });
+  await wait(page, 600);
+  await page.click('#nav-create');
+  await wait(page, 400);
+  await page.click('[data-template="gas"]');
+  await page.mouse.click(300, 200);
+  await page.click('#bp-helper');
+  await wait(page, 200);
+  await page.click('[data-seg] button[data-value="locked"]');
+  await page.click('#oh-ok');
+  await page.click('#bp-launch');
+  await wait(page, 300);
+  await page.click('#build-done');
+  await wait(page, 400);
+  const gg = () => ev(page, () => { const g = window.__space.game, b = g.sys.bodies.find((x) => x.name === 'Gas giant'); return { rails: !!b.rails, sc: g.camera.toScreen(b, 0, 0) }; });
+  assert((await gg()).rails, 'placed on a locked orbit');
+  await ev(page, () => { const g = window.__space.game; g.select(g.sys.bodies.find((x) => x.name === 'Gas giant')); });
+  await wait(page, 300);
+  await page.click('#btn-world');
+  await wait(page, 800);
+  // Pinch-out with the world editor open zooms the view.
+  const s0 = await span();
+  await pinch(192, 200, 200, 60);
+  const s1 = await span();
+  assert(s1 > s0 * 1.5, `zoomed out with the editor open: ${s0} → ${s1}`);
+  await page.click('#we-alter');
+  await wait(page, 800);
+  const s2 = await span();
+  await pinch(192, 200, 200, 60);
+  assert(await span() > s2 * 1.5, 'zoomed out while altering');
+  await wait(page, 600);
+  await page.click('text=Adjust position');
+  await wait(page, 200);
+  const a = await gg();
+  assert(!a.rails, 'rails let go while it is being moved');
+  await page.mouse.move(a.sc[0], a.sc[1]);
+  await page.mouse.down();
+  await page.mouse.move(a.sc[0] + 60, a.sc[1] - 80, { steps: 8 });
+  await page.mouse.up();
+  await wait(page, 300);
+  const b = await gg();
+  const moved = Math.hypot(b.sc[0] - a.sc[0], b.sc[1] - a.sc[1]);
+  assert(Math.abs(moved - 100) < 12, `the planet followed the finger: moved ${moved.toFixed(1)} px of 100`);
+  await page.screenshot({ path: path.join(shots, 'b8c-edit-locked-planet.png') });
+  await page.click('#bp-launch');
+  await wait(page, 300);
+  assert((await gg()).rails, 'Apply locks it on its new orbit');
+});
+
+await test('orbit helper: the habitable zone and a live temperature that changes as the world moves', async (page) => {
+  await ev(page, () => { const g = window.__space.game; g.followBody(g.sys.get('sun'), false); g.camera.scale = Math.min(g.camera.w, g.camera.h) / (3.6 * 1.495978707e11); g.zoomTarget = null; g.select(null); });
+  await wait(page, 600);
+  await page.click('#nav-create');
+  await wait(page, 1200);
+  const sunAt = await ev(page, () => { const g = window.__space.game; return g.camera.toScreen(g.sys.get('sun'), 0, 0); });
+  const AUpx = await ev(page, () => window.__space.game.camera.scale * 1.495978707e11);
+  await page.click('[data-template="earthlike"]');
+  await page.mouse.click(sunAt[0] - AUpx * 0.6, sunAt[1] - AUpx * 0.8);
+  await page.click('#bp-helper');
+  await wait(page, 600);
+  const temp = () => ev(page, () => { const e = document.getElementById('temp-badge'); return { shown: !e.classList.contains('hidden'), text: e.innerText.replace(/\n/g, ' '), cls: e.className }; });
+  const t1 = await temp();
+  assert(t1.shown && /°C/.test(t1.text) && /Habitable zone/.test(t1.text), JSON.stringify(t1));
+  assert(await ev(page, () => (window.__space.game.scene.ghost?.hz || []).some((s) => s.id === 'sun')), 'the Sun\'s habitable zone is drawn');
+  await page.screenshot({ path: path.join(shots, 'b8d-habitable-zone.png') });
+  await page.click('#oh-ok');
+  await page.click('text=Adjust position');
+  await wait(page, 200);
+  const at = await ev(page, () => { const g = window.__space.game, b = window.__space.ui.build.ghost.body; return g.camera.toScreen(b, 0, 0); });
+  await page.mouse.move(at[0], at[1]);
+  await page.mouse.down();
+  await page.mouse.move(sunAt[0] - AUpx * 0.24, sunAt[1] - AUpx * 0.32, { steps: 10 });
+  const t2 = await temp();
+  await page.mouse.up();
+  const c = (t) => parseInt(t.text.replace('−', '-'), 10);
+  assert(/Too hot/.test(t2.text) && c(t2) > c(t1) + 40, `hotter near the Sun while dragging: ${t1.text} → ${t2.text}`);
+  await page.click('#bp-cancel');
+  await wait(page, 200);
+  assert(await ev(page, () => document.getElementById('temp-badge').classList.contains('hidden')), 'hidden once done');
+});
 
 await browser.close();
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -4,6 +4,7 @@
 import './styles.css';
 import { Game } from './game.js';
 import { UI } from './ui/ui.js';
+import { surfaceOf } from './physics/explorer.js';
 
 const app = document.getElementById('app');
 const game = new Game(document.getElementById('gl'), document.getElementById('overlay'));
@@ -41,4 +42,4 @@ function loop(now) {
 }
 requestAnimationFrame(loop);
 
-window.__space = { game, ui }; // handy for testing and tinkering
+window.__space = { game, ui, surfaceOf }; // handy for testing and tinkering

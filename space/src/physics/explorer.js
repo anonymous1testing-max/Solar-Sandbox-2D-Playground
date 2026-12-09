@@ -443,7 +443,8 @@ export class Explorer {
         ? `Cooked by ${Math.round(T - 273)} °C air inside ${b.name}`
         : `Burned up entering ${b.name}'s atmosphere`);
     }
-    if (b.kind === 'star' && alt < b.radius * 0.5) return this.die(`Vaporised by ${b.name}`);
+    // (The dive suit survives even a star; a real spacesuit is gone at its surface.)
+    if (!tough && b.kind === 'star' && alt < 0) return this.die(`Vaporised by ${b.name}`);
     if (deepFluid) {
       // Rotating frame: centrifugal and Coriolis terms, implicit drag on the
       // velocity relative to the fluid, then turn the frame by ω h.

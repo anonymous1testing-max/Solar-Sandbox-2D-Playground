@@ -72,7 +72,7 @@ export function designFromBody(b) {
     atmoSpec: b.custom && !/-copy-/.test(b.id) ? null : b.atmo, atmoG: b.gm / (b.radius * b.radius), ocean: !!b.ocean, cloudCover: b.cloudCover || 0, seaState: b.seaState ?? 1,
     clouds: b.clouds, rings: b.rings ? { ...b.rings } : null, rotH: b.rotH, tilt: (b.tilt * 180) / Math.PI,
     tempK: b.kind === 'star' ? b.temp.day : 0, temp: b.temp, flatten: b.flatten || 0, look: b.look || (b.custom ? null : b.id),
-    relief: b.relief ?? 1, craters: b.craters ?? 1, atmoColor: b.atmoColor, texture: b.texture,
+    relief: b.relief ?? 1, craters: b.craters ?? 1, atmoColor: b.atmoColor, texture: b.texture, landRef: b.landRef || null,
   };
 }
 
@@ -132,7 +132,7 @@ export function specFromDesign(d, env = {}) {
     gm, radius: R, rotH: d.rotH || 24, tilt: d.tilt || 0, atmo, temp, color: d.color,
     ocean: d.kind === 'rocky' && !!d.ocean, clouds: d.clouds || null, cloudCover: d.cloudCover || 0, seaState: d.seaState ?? 1,
     rings: d.rings ? { ...d.rings } : null, flatten: d.flatten || 0, look: d.look || null,
-    relief: d.relief ?? 1, craters: d.craters ?? 1, atmoColor: d.atmoColor || null, texture: d.texture || null,
+    relief: d.relief ?? 1, craters: d.craters ?? 1, atmoColor: d.atmoColor || null, texture: d.texture || null, landRef: d.landRef || null,
     seed: base ? (base.id.length * 7919 + n * 104729) >>> 0 : ((Date.now() & 0xffffff) + n * 7919) >>> 0,
     blurb: base ? `A copy of ${base.name}, made by you.` : 'Made by you.',
   };

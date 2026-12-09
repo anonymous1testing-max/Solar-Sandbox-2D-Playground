@@ -28,6 +28,8 @@ import { helperOrbit, centreOf, lockOrbit, setTidalLock, elementsOf } from '../p
 import { thumbsLater } from '../render/thumbs.js';
 import { MODELS, MODEL_GROUPS } from '../world/models.js';
 import { modelThumb } from '../render/models.js';
+import { worldTemp } from '../world/habitable.js';
+import { analysePicture, conditionsFor, landRefFrom } from '../world/picture.js';
 import { clamp, TAU, HOUR, fmtDuration, fmtDistance } from '../core/units.js';
 
 const TRAY_GROUPS = [['planet', 'Planets'], ['small', 'Moons & small worlds'], ['giant', 'Giants'], ['star', 'Stars']];
@@ -52,7 +54,7 @@ const RING_COLORS = ['#d8c9a3', '#c9c3b8', '#a8927a', '#e8e4dc', '#9fb8c8', '#c8
 
 /** What changes a world's map (so it must be generated again). */
 function visualKey(b) {
-  return JSON.stringify([b.kind, b.color, b.look, b.ocean, b.cloudCover, b.clouds, b.texture, b.relief, b.craters, b.kind === 'star' ? b.temp?.day : 0]);
+  return JSON.stringify([b.kind, b.color, b.look, b.ocean, b.cloudCover, b.clouds, b.texture, b.landRef?.hgt?.length, b.relief, b.craters, b.kind === 'star' ? b.temp?.day : 0]);
 }
 
 export class Build {
@@ -77,64 +79,90 @@ export class Build {
     this.worldBtn = h('button', { id: 'btn-world', class: 'side-btn hidden', type: 'button', 'aria-label': 'World editor', html: ICONS.globe, onclick: () => this.openEditor() });
     this.editBtn = h('button', { id: 'btn-edit', class: 'side-btn hidden', type: 'button', 'aria-label': 'Edit list', html: ICONS.sliders, onclick: () => this.toggleMenu() });
     this.menu = h('div', { id: 'edit-menu', class: 'panel hidden', role: 'menu' });
-    ui.root.append(this.tray, this.hint, this.panel, this.helperEl, this.worldBtn, this.editBtn, this.menu);
+    this.tempEl = h('div', { id: 'temp-badge', class: 'temp-badge hidden', role: 'status', 'aria-live': 'polite' });
+    ui.root.append(this.tray, this.hint, this.panel, this.helperEl, this.worldBtn, this.editBtn, this.menu, this.tempEl);
     this.renderTray();
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => this.sizeTray()).observe(this.tray);
   }
 
+  /**
+   * The tray: a Worlds / Models switch over a grid that shows every choice at
+   * once (no sliding along a row). The chevron folds it down to its top row
+   * when you want more of the map. Pictures are drawn in idle moments.
+   */
   renderTray() {
-    const items = h('div', { class: 'tray-scroll' });
-    for (const [gid, label] of TRAY_GROUPS) {
-      const list = TEMPLATES.filter((t) => t.group === gid);
-      if (!list.length) continue;
-      items.append(h('div', { class: 'tray-sep', 'aria-hidden': 'true', title: label }));
-      for (const t of list) {
-        const pic = h('span', { class: 'pic', style: `background:radial-gradient(circle at 35% 35%, ${t.color}, #000 75%)` });
-        items.append(h('button', {
-          type: 'button', class: `tray-item ${this.pick === t.id ? 'on' : ''}`, 'data-template': t.id, 'aria-pressed': String(this.pick === t.id),
-          'aria-label': t.label, onclick: () => this.toggle(t.id),
-        }, pic, h('span', { class: 'name' }, t.tray)));
+    this.trayTab = this.trayTab || 'worlds';
+    const item = (key, label, name, cls, pic) => h('button', {
+      type: 'button', class: `tray-item ${cls}`, 'data-template': key, 'aria-pressed': String(this.pick === key),
+      'aria-label': label, onclick: () => this.toggle(key),
+    }, pic, h('span', { class: 'name' }, name));
+    const worlds = h('div', { class: 'tray-grid', 'data-grid': 'worlds', role: 'tabpanel', 'aria-label': 'Worlds' });
+    for (const [gid] of TRAY_GROUPS) {
+      for (const t of TEMPLATES.filter((x) => x.group === gid)) {
+        worlds.append(item(t.id, t.label, t.tray, '', h('span', { class: 'pic', style: `background:radial-gradient(circle at 35% 35%, ${t.color}, #000 75%)` })));
       }
     }
-    // 3D models, to stand on the ground or float on the sea.
-    for (const [gid, label] of MODEL_GROUPS) {
-      const list = MODELS.filter((m) => m.group === gid);
-      if (!list.length) continue;
-      items.append(h('div', { class: 'tray-sep', 'aria-hidden': 'true', title: label }));
-      for (const m of list) {
-        const key = `model:${m.id}`;
-        items.append(h('button', {
-          type: 'button', class: `tray-item model ${this.pick === key ? 'on' : ''}`, 'data-template': key, 'aria-pressed': String(this.pick === key),
-          'aria-label': `${m.name} (3D model)`, onclick: () => this.toggle(key),
-        }, h('span', { class: 'pic' }), h('span', { class: 'name' }, m.name)));
+    const models = h('div', { class: 'tray-grid', 'data-grid': 'models', role: 'tabpanel', 'aria-label': '3D models' });
+    for (const [gid] of MODEL_GROUPS) {
+      for (const m of MODELS.filter((x) => x.group === gid)) {
+        models.append(item(`model:${m.id}`, `${m.name} (3D model)`, m.name, 'model', h('span', { class: 'pic' })));
       }
     }
+    const tab = (id, label, n) => h('button', {
+      type: 'button', class: 'tray-tab', id: `tray-tab-${id}`, role: 'tab', 'data-tab': id, onclick: () => this.showTab(id),
+    }, label, h('small', {}, String(n)));
+    this.foldBtn = h('button', { type: 'button', class: 'tray-fold', id: 'tray-fold', 'aria-label': 'Fold the tray', html: ICONS.up, onclick: () => this.fold(!this.folded) });
+    const head = h('div', { class: 'tray-head' },
+      h('div', { class: 'tray-tabs', role: 'tablist' }, tab('worlds', 'Worlds', TEMPLATES.length), tab('models', 'Models', MODELS.length)),
+      this.foldBtn,
+      btn('Done', 'check', () => this.close(), 'tray-done', 'build-done'));
     this.tray.innerHTML = '';
-    this.tray.append(btn('Done', 'check', () => this.close(), 'tray-done', 'build-done'), items);
-    this.modelPics();
-    this.trayItems = items;
-    // Real-looking pictures, made in the background.
-    thumbsLater(TEMPLATES, 112, (t, url) => {
-      if (!url) return;
-      const el = this.tray.querySelector(`[data-template="${t.id}"] .pic`);
-      if (el) { el.style.background = `center / contain no-repeat url(${url})`; el.classList.add('ready'); }
+    this.tray.append(head, worlds, models);
+    this.showTab(this.trayTab);
+    this.fold(!!this.folded);
+    // Real-looking pictures, made a few milliseconds at a time.
+    const put = (key, c) => {
+      const el = this.tray.querySelector(`[data-template="${key}"] .pic`);
+      if (!el || !c || el.classList.contains('ready')) return;
+      el.style.background = 'none';
+      el.append(c);
+      el.classList.add('ready');
+    };
+    const todo = MODELS.slice();
+    thumbsLater(TEMPLATES, 112, (t, c) => put(t.id, c), () => {
+      // Then the models (quick once the 3D drawer is set up).
+      const m = todo.shift();
+      if (!m) return false;
+      try { put(`model:${m.id}`, modelThumb(m.id, 112)); } catch { /* no WebGL: the name alone */ }
+      return todo.length > 0;
     });
   }
 
-  /** Model pictures, drawn a few at a time so the tray opens at once. */
-  modelPics() {
-    const todo = MODELS.slice();
-    const step = () => {
-      for (let n = 0; n < 3 && todo.length; n++) {
-        const m = todo.shift();
-        const el = this.tray.querySelector(`[data-template="model:${m.id}"] .pic`);
-        if (!el || el.classList.contains('ready')) continue;
-        let url = null;
-        try { url = modelThumb(m.id, 112); } catch { /* no WebGL: the name alone */ }
-        if (url) { el.style.background = `center / contain no-repeat url(${url})`; el.classList.add('ready'); }
-      }
-      if (todo.length) setTimeout(step, 30);
-    };
-    setTimeout(step, 60);
+  showTab(id) {
+    this.trayTab = id;
+    for (const el of this.tray.querySelectorAll('.tray-tab')) {
+      const on = el.dataset.tab === id;
+      el.classList.toggle('on', on);
+      el.setAttribute('aria-selected', String(on));
+    }
+    for (const el of this.tray.querySelectorAll('.tray-grid')) el.classList.toggle('hidden', el.dataset.grid !== id);
+    if (this.folded) this.fold(false);
+    this.sizeTray();
+  }
+
+  fold(on) {
+    this.folded = on;
+    this.tray.classList.toggle('folded', on);
+    this.foldBtn.innerHTML = on ? ICONS.up : ICONS.down;
+    this.foldBtn.setAttribute('aria-label', on ? 'Show all' : 'Fold the tray');
+    this.sizeTray();
+  }
+
+  /** Keep the hint and the info card just above the tray, however tall it is. */
+  sizeTray() {
+    this.ui.root.classList.toggle('tray-open', !this.tray.classList.contains('hidden') && !this.folded);
+    const hgt = this.tray.classList.contains('hidden') ? 0 : this.tray.offsetHeight;
+    this.ui.root.style.setProperty('--tray-h', `${hgt}px`);
   }
 
   refreshTray() {
@@ -165,6 +193,7 @@ export class Build {
     this.installHooks();
     this.refreshTray();
     this.layout();
+    this.sizeTray();
   }
 
   close() {
@@ -178,6 +207,7 @@ export class Build {
 
   toggle(id) {
     this.pick = this.pick === id ? null : id;
+    if (this.pick && this.pick.startsWith('model:') !== (this.trayTab === 'models')) this.showTab(this.pick.startsWith('model:') ? 'models' : 'worlds');
     this.refreshTray();
   }
 
@@ -186,9 +216,29 @@ export class Build {
     const editing = !!this.ghost && !this.ghost.quick;
     this.tray.classList.toggle('hidden', !this.active || editing);
     this.hint.classList.toggle('hidden', !this.active || editing);
+    this.sizeTray();
     this.panel.classList.toggle('hidden', !editing || this.helperOpen);
     this.helperEl.classList.toggle('hidden', !editing || !this.helperOpen);
     this.ui.root.classList.toggle('ghosting', editing);
+    // Placing, altering and the orbit helper look straight down (90°) on the
+    // orbital plane, so orbits keep their true shape under your finger.
+    const g = this.game, flat = this.active || editing;
+    if (flat && !g.flatView) g.tiltBefore = g.camera.tilt;
+    if (g.flatView && !flat) g.tiltBack = true;
+    if (flat) g.tiltBack = false;
+    g.flatView = flat;
+    // A followed world being edited sits in the clear space above the panel,
+    // where it can be seen and dragged.
+    if (editing) {
+      requestAnimationFrame(() => {
+        const el = this.helperOpen ? this.helperEl : this.panel;
+        if (!this.ghost || el.classList.contains('hidden')) return;
+        // Only the world being edited is lifted, not a star the view is on.
+        if (g.follow?.body !== this.ghost.body) { if (this.ui.sheet !== 'world') g.viewLift = 0; return; }
+        const top = el.getBoundingClientRect().top - g.canvas.getBoundingClientRect().top;
+        g.viewLift = Math.max(0, g.camera.h / 2 - (70 + top) / 2);
+      });
+    } else if (this.ui.sheet !== 'world') g.viewLift = 0;
     this.refreshSide();
   }
 
@@ -236,6 +286,9 @@ export class Build {
           gh = this.ghost;
         }
         if (!gh) return;
+        // Dragging the world the camera follows would drag the view with it:
+        // hold the view still while it moves.
+        if (g.follow?.body === gh.body) g.unfollow();
         gh.dragging = true;
         if (gh.tool === 'dir') this.aimAt(p); else this.moveTo(p);
       },
@@ -367,12 +420,19 @@ export class Build {
       const p1 = sys.get(r.p1), p2 = r.p2 ? sys.get(r.p2) : null;
       if (p1) gh.helper = { p1, p2, e: b.rails ? b.rails.e : 0, retro: !!(b.rails && b.rails.retro), tidal: b.tidal ? b.tidal.mode : 'no', mode: b.rails ? 'locked' : 'physical' };
     }
+    // A locked ("on rails") orbit would put it straight back each frame: free
+    // it while it is being edited. Apply locks it again from where it ends up;
+    // Cancel restores the old orbit (it is in the snapshot).
+    if (b.rails) { b.rails = null; sys.refreshFlags(); }
     gh.frame = gh.helper ? centreOf(gh.helper.p1, gh.helper.p2) : this.primaryFor(b.x, b.y, gh.exclude);
     const f = gh.frame;
     gh.speed = f ? Math.hypot(b.vx - f.vx, b.vy - f.vy) : 0;
     gh.dir = f ? Math.atan2(b.vy - f.vy, b.vx - f.vx) : 0;
     if (!(gh.speed > 0)) gh.dir = this.progradeDir();
     this.helperOpen = !!opt.helper;
+    // (Opened from the world editor, outside Create: the drag tools need the
+    // touch hooks too.)
+    if (!this.game.placing) this.installHooks();
     if (!gh.quick) {
       this.ui.closeSheet();
       if (opt.helper) this.openHelper(); else this.renderPanel();
@@ -503,7 +563,48 @@ export class Build {
       dragging: !!gh.dragging,
       arrow: gh.quick ? null : { dir: gh.dir, frac: Math.sqrt(clamp(gh.speed / (2 * vc), 0, 1)) },
       label: gh.quick ? null : gh.design.name,
+      // The habitable zone of the star(s) it goes round (not for a star).
+      hz: gh.body.kind === 'star' ? null : this.hzStars(),
     };
+  }
+
+  /** The star(s) whose habitable zone to show for the world being edited. */
+  hzStars() {
+    const gh = this.ghost;
+    const g = this.game;
+    const hp = gh.helper;
+    const list = hp ? [hp.p1, hp.p2].filter((s) => s && s.kind === 'star') : [];
+    if (!list.length) { const s = g.scene.starFor(g.sys, gh.body); if (s) list.push(s); }
+    return list;
+  }
+
+  /**
+   * The little temperature read-out at the top left while a world is placed,
+   * altered or dragged: its average temperature where it is right now, lit by
+   * every star, with its air's greenhouse warming.
+   */
+  tickTemp() {
+    // What water would do there with the air it has now.
+    const water = (c, bar, giant) => (giant || bar < 0.006 ? '' : c < 0 ? ' · frozen' : c < 100 * Math.max(0.6, Math.min(1.8, 1 + Math.log10(bar) * 0.33)) ? ' · liquid water' : ' · boiling');
+    const gh = this.ghost;
+    const el = this.tempEl;
+    const b = gh?.body;
+    if (!b || b.kind === 'star') { el.classList.add('hidden'); return; }
+    const stars = this.game.sys.bodies.filter((s) => s.kind === 'star' && s !== b && s.alive !== false);
+    const giant = b.kind === 'gas' || b.kind === 'iceGiant';
+    const bar = giant ? 1 : b.atmo ? b.atmo.p0 / 101325 : 0;
+    const t = worldTemp(stars, b.x, b.y, bar);
+    if (!t) { el.classList.add('hidden'); return; }
+    const c = Math.round(t.mean - 273.15);
+    const key = `${c}|${t.zone}|${bar.toFixed(3)}`;
+    if (key !== this.tempKey) {
+      this.tempKey = key;
+      el.className = `temp-badge ${t.zone}`;
+      el.innerHTML = '';
+      el.append(h('b', {}, `${c > 0 ? '' : c < 0 ? '−' : ''}${Math.abs(c)} °C`),
+        h('small', {}, `${t.zone === 'habitable' ? 'Habitable zone' : t.zone === 'hot' ? 'Too hot' : 'Too cold'}${water(c, bar, giant)}`));
+    }
+    el.classList.remove('hidden');
   }
 
   /** Copy a spec onto a body (live edit or the ghost), keeping who it is. */
@@ -544,6 +645,7 @@ export class Build {
         Object.assign(b, gh.snap);
         b.rev = rev;
         for (const c of gh.carry) Object.assign(c.b, c.snap);
+        sys.refreshFlags();
       }
     } else {
       if (!gh.existing) {
@@ -567,6 +669,7 @@ export class Build {
     this.helperOpen = false;
     this.velSlider = null;
     g.scene.ghost = null;
+    if (!this.active && g.placing?.build) g.placing = null;
     this.resume();
     if (commit && !gh.quick) g.select(b);
     else if (gh.existing) g.select(gh.body);
@@ -888,25 +991,113 @@ export class Build {
       }
       case 'texture': {
         const file = h('input', { type: 'file', accept: 'image/*', class: 'hidden', id: 'we-file' });
-        const status = h('p', { class: 'hint' }, b.texture ? 'Using your picture.' : 'Using the generated surface.');
+        const solid = b.kind === 'rocky' || b.kind === 'icy';
+        const status = h('p', { class: 'hint', id: 'we-tex-status' }, b.texture ? 'Using your picture.' : b.landRef ? 'Generated from your picture: same land and seas, with generated detail.' : 'Using the generated surface.');
         const preview = h('img', { class: `we-map ${b.texture ? '' : 'hidden'}`, src: b.texture || undefined, alt: 'Current surface picture' });
+        // Move a control to a new value through its own handler, so the
+        // sheet shows what the picture set.
+        const ctl = (id2, v) => {
+          const i = el.closest('.world-ed')?.querySelector(`#${id2}`);
+          if (!i) return;
+          if (i.type === 'checkbox') { i.checked = !!v; i.dispatchEvent(new Event('change')); } else { i.value = String(v); i.dispatchEvent(new Event('input')); }
+        };
+        const setAir = (bar) => {
+          if (!(bar > 0)) b.atmo = null;
+          else b.atmo = { rho0: 1.225 * bar, H: clamp((8.314 * 250) / (0.029 * (b.gm / (b.radius * b.radius))), 2e3, 2e5), p0: 101325 * bar };
+          const star = g.scene.starFor(g.sys, b);
+          const t = climate({ kind: b.kind, atmo: bar }, star, star ? Math.hypot(star.x - b.x, star.y - b.y) : 0);
+          if (t) b.temp = t;
+          if (bar > 0) ctl('we-pressure', Math.log10(Math.max(0.001, bar)));
+          ctl('we-hasair', bar > 0);
+        };
+        // The conditions the picture shows: seas, air, clouds, mountains, craters,
+        // with the air's greenhouse tuned so the world is as warm as it looks.
+        const fit = (st) => {
+          const c = conditionsFor(st);
+          const stars = g.sys.bodies.filter((s) => s.kind === 'star' && s !== b && s.alive !== false);
+          let bar = c.bar;
+          if (c.target && c.bar > 0 && stars.length) {
+            const [lo, hi] = c.kind === 'earth' || c.kind === 'wet' ? [0.3, 8] : c.kind === 'ice' ? [0.01, 1] : [0.006, 0.2];
+            let best = Infinity;
+            for (let k = 0; k <= 60; k++) {
+              const p = lo * (hi / lo) ** (k / 60);
+              const t = worldTemp(stars, b.x, b.y, p);
+              const e = Math.abs(t.mean - c.target);
+              if (e < best) { best = e; bar = p; }
+            }
+            bar = Math.round(bar * 1000) / 1000;
+          }
+          b.color = c.color;
+          if (b.kind === 'rocky') { b.ocean = c.ocean; b.seaState = c.seaState; ctl('we-ocean', c.ocean); ctl('we-waves', c.seaState); }
+          b.cloudCover = c.cloudCover; ctl('we-clouds', c.cloudCover);
+          b.relief = c.relief; ctl('we-relief', c.relief);
+          b.craters = c.craters; ctl('we-craters', c.craters);
+          setAir(bar);
+          const t = stars.length ? worldTemp(stars, b.x, b.y, bar) : null;
+          const C = t ? Math.round(t.mean - 273.15) : null;
+          const fmtBar = bar < 0.1 ? bar.toFixed(3) : bar < 10 ? bar.toFixed(2) : Math.round(bar);
+          let say = `Set up for ${c.say}, with ${bar > 0 ? `${fmtBar} bar of air` : 'no air'}`;
+          if (bar > 0 && Math.abs(bar - c.bar) > 0.05 * c.bar) say += ` (${bar > c.bar ? 'thicker' : 'thinner'} than ${c.bar} bar so it is as warm as it looks this far from its star)`;
+          say += '.';
+          if (C !== null) {
+            say += ` About ${C < 0 ? '−' : ''}${Math.abs(C)} °C.`;
+            if (c.ocean && (C < 0 || C > 60)) say += ` Its seas would ${C < 0 ? 'freeze' : 'boil'} this ${C < 0 ? 'far from' : 'close to'} the star: move it into the green habitable zone with the Orbit helper.`;
+          }
+          return say;
+        };
+        const buttons = h('div', { class: 'row-btns' });
+        const sync = () => {
+          const label = b.texture && solid ? 'Generate from picture' : b.landRef ? 'Random surface' : 'Use generated surface';
+          gen.querySelector('.lbl').textContent = label;
+          gen.setAttribute('aria-label', label);
+          gen.classList.toggle('hidden', !b.texture && !b.landRef);
+        };
         file.addEventListener('change', async () => {
           const f = file.files[0];
           if (!f) return;
           status.textContent = 'Loading…';
           try {
             b.texture = await mapFromFile(f);
+            b.landRef = null;
             preview.src = b.texture; preview.classList.remove('hidden');
-            status.textContent = 'Using your picture. It wraps round the globe like a world map.';
+            let say = 'Using your picture. It wraps round the globe like a world map.';
+            if (solid) say = `Using your picture. ${fit(analysePicture(await pixelsOf(b.texture, 512, 256), 512, 256))}`;
+            status.textContent = say;
             touch(true);
+            this.refreshSide();
           } catch (e) { status.textContent = `Could not use that picture: ${e.message}`; }
+          file.value = '';
+          sync();
         });
-        el.append(h('p', { class: 'hint' }, 'A wide map picture (twice as wide as tall, like a world map) wraps round the whole globe. Any picture works.'),
-          preview,
-          h('div', { class: 'row-btns' },
-            btn('Upload picture', 'image', () => file.click(), 'primary', 'we-upload'),
-            btn('Use generated surface', null, () => { b.texture = null; preview.classList.add('hidden'); status.textContent = 'Using the generated surface.'; touch(true); }, '', 'we-untexture'), file),
-          status);
+        const gen = btn('Use generated surface', 'mountain', async () => {
+          if (b.texture && solid) {
+            // Globe Playground's "surface bake": the picture's continents and
+            // seas, generated anew with mountains, coasts and shading.
+            status.textContent = 'Generating…';
+            try {
+              const px = await pixelsOf(b.texture, 1024, 512);
+              const st = analysePicture(px, 1024, 512);
+              b.landRef = landRefFrom(px, 1024, 512);
+              b.color = conditionsFor(st).color;
+              if (b.kind === 'rocky') { b.ocean = st.water > 0.03; ctl('we-ocean', b.ocean); }
+              b.texture = null;
+              preview.classList.add('hidden');
+              status.textContent = `Generated from your picture: the same ${st.water > 0.03 ? 'land and seas' : 'land'}, with generated mountains, coasts and detail. Upload again to use the picture itself.`;
+            } catch (e) { status.textContent = `Could not read that picture: ${e.message}`; }
+          } else {
+            b.texture = null; b.landRef = null;
+            preview.classList.add('hidden');
+            status.textContent = 'Using the generated surface.';
+          }
+          touch(true);
+          sync();
+        }, '', 'we-untexture');
+        sync();
+        buttons.append(btn('Upload picture', 'image', () => file.click(), 'primary', 'we-upload'), gen, file);
+        el.append(h('p', { class: 'hint' }, solid
+          ? 'A wide map picture (twice as wide as tall, like a world map) wraps round the whole globe, and the world is set up to match it: blue becomes sea, white and grey ice, green plants. Then "Generate from picture" makes a generated version with the same land.'
+          : 'A wide map picture (twice as wide as tall, like a world map) wraps round the whole globe. Any picture works.'),
+        preview, buttons, status);
         break;
       }
       case 'star': {
@@ -1013,6 +1204,23 @@ export class Build {
 }
 
 /** Read a picture file and shrink it to a 1024 × 512 map (JPEG data URL). */
+/** RGBA pixels of a picture (data URL) scaled to w×h. */
+function pixelsOf(url, w, h) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onerror = () => reject(new Error('not a picture'));
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const cx = c.getContext('2d', { willReadFrequently: true });
+      cx.imageSmoothingQuality = 'high';
+      cx.drawImage(img, 0, 0, w, h);
+      resolve(cx.getImageData(0, 0, w, h).data);
+    };
+    img.src = url;
+  });
+}
+
 function mapFromFile(f) {
   return new Promise((resolve, reject) => {
     const r = new FileReader();

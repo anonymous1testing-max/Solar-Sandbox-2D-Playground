@@ -46,9 +46,46 @@ uniform float uTexel;
 uniform float uBump;
 uniform float uTime;
 uniform float uFlat;   // oblateness: polar radius = 1 - uFlat
+uniform float uScorch; // 0 = cool; 1 = red-hot crust; 1.6 = boiling, white-hot (a star swallowing it)
+uniform float uClock;  // seconds, for boiling
 out vec4 outColor;
 
 const float PI = 3.14159265;
+
+float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float vnoise(vec3 x) {
+  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash3(i), hash3(i + vec3(1,0,0)), f.x), mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x), mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float fbm3(vec3 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 6; i++) { s += a * vnoise(p); p = p * 2.07 + 1.7; a *= 0.5; } return s; }
+// Glowing rock and magma by temperature (0 dull red … 1 orange … 2 yellow-white).
+vec3 heatColor(float t) {
+  vec3 c = mix(vec3(0.0), vec3(0.55, 0.03, 0.0), smoothstep(0.0, 0.35, t));
+  c = mix(c, vec3(1.0, 0.22, 0.02), smoothstep(0.3, 0.8, t));
+  c = mix(c, vec3(1.0, 0.58, 0.12), smoothstep(0.75, 1.3, t));
+  return mix(c, vec3(1.0, 0.93, 0.72), smoothstep(1.25, 2.0, t));
+}
+// A world heated by a star from outside: first its crust cracks along glowing
+// seams, then it melts into a sea of boiling magma (convection cells that
+// churn, bright where hot rock wells up, dark crust skins drifting between).
+vec3 scorch(vec3 nb, vec3 lit) {
+  float T = uScorch;
+  float t = uClock;
+  vec3 q = nb * 5.0;
+  vec3 w = vec3(fbm3(q + vec3(0.0, t * 0.05, 0.0)), fbm3(q + vec3(5.2, 1.3, t * 0.04)), fbm3(q + vec3(2.1, t * 0.06, 7.7)));
+  float plates = fbm3(q * 1.6 + w * 2.0);
+  float seam = 1.0 - smoothstep(0.0, 0.045 + 0.05 * T, abs(plates - 0.5));
+  float cells = fbm3(nb * 22.0 + w * 3.0 + vec3(t * 0.35, -t * 0.27, t * 0.21));
+  float boil = smoothstep(0.5, 0.82, fbm3(nb * 48.0 + vec3(-t * 0.9, t * 0.7, t * 0.8)));
+  float melt = smoothstep(0.45, 1.15, T);
+  float temp = seam * smoothstep(0.03, 0.4, T) * (0.55 + 0.6 * T);
+  temp = max(temp, melt * (0.45 + 0.9 * cells + 0.5 * boil * smoothstep(1.0, 1.5, T)) * (0.6 + 0.55 * T));
+  // The rock blackens and chars as it heats, before it glows.
+  vec3 crust = mix(lit, lit * vec3(0.22, 0.17, 0.15), smoothstep(0.0, 0.45, T));
+  vec3 glow = heatColor(temp) * (0.8 + 1.4 * temp);
+  return crust * (1.0 - melt * 0.85) + glow;
+}
 
 // Height from the map's alpha; on a world with seas, water is flat at sea level.
 float seaLevel(float a) { return uOcean > 0.5 ? max(a, 0.5) : a; }
@@ -150,6 +187,7 @@ void main() {
         }
       }
       if (uLit < 0.5) lit = base;
+      if (uScorch > 0.003 && uKind < 1.5) lit = scorch(nb, lit);
       col = vec4(lit, 1.0);
     }
   }
@@ -164,6 +202,13 @@ void main() {
       float a = (1.0 - d) * (1.0 - d) * uAtmo.w * l * (1.0 - uNear);
       col = vec4(uAtmo.rgb * a, a);
     }
+  }
+  // A world glowing red-hot: a haze of hot gas and rock vapour round it.
+  if (r2 >= 1.0 && uScorch > 0.003 && uKind < 1.5) {
+    float r = sqrt(r2);
+    float a = (exp(-(r - 1.0) * 9.0) * 0.8 + exp(-(r - 1.0) * 2.5) * 0.25) * smoothstep(0.1, 1.2, uScorch);
+    vec3 hc = heatColor(0.5 + uScorch * 0.6);
+    col = vec4(hc * a + col.rgb * (1.0 - a), max(a, col.a));
   }
   // Glow around stars.
   if (r2 >= 1.0 && uKind > 1.5) {
@@ -380,6 +425,7 @@ export class GlobeRenderer {
     let ext = 1 + (atmoStrength ? atmoH : 0);
     if (ring) ext = Math.max(ext, ring.outer * 1.02);
     if (star) ext = 4;
+    else if (b.scorch > 0.003) ext = Math.max(ext, 2.2);
     gl.uniform2f(u.uCenter, o.sx, o.sy);
     gl.uniform1f(u.uRadius, o.rpx);
     gl.uniform1f(u.uExtent, o.rpx * ext + 1.5);
@@ -398,6 +444,8 @@ export class GlobeRenderer {
     gl.uniform1f(u.uNear, o.near || 0);
     gl.uniform1f(u.uTime, o.time || 0);
     gl.uniform1f(u.uFlat, Math.min(0.5, clamp01(b.flatten || 0)));
+    gl.uniform1f(u.uScorch, star ? 0 : Math.min(2, b.scorch || 0));
+    gl.uniform1f(u.uClock, (performance.now() / 1000) % 600);
     const gt = o.tex;
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, gt ? this.upload(gt) : this.blank);

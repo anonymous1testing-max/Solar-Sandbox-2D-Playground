@@ -113,7 +113,7 @@ test('heat: on Earth a hot model catches fire and burns away; on the Moon it onl
   assert.ok(r._th.T < T0);
 });
 
-test('the stellar core goes critical: swells 100×, holds, collapses, flashes, and ends at 43.65 s', () => {
+test('the stellar core goes critical: swells 120×, holds, collapses, flashes, and ends at 43.65 s', () => {
   const w = world();
   const core = w.put('core', 0);
   const house = w.put('house', 60);
@@ -123,8 +123,8 @@ test('the stellar core goes critical: swells 100×, holds, collapses, flashes, a
   const st = w.fx.stars[0];
   assert.ok(st && w.toasts.some((t) => /goes critical/.test(t)));
   const at = (T) => { while (st.age < T - 1e-9 && !st.done) w.run(Math.min(0.05, T - st.age), 0.05); return st.radius / (L * 0.5); };
-  assert.ok(Math.abs(at(12) - (1 + 99 * 0.5)) < 3, 'half way up at 12 s');
-  assert.ok(Math.abs(at(26) - 100) < 1e-6, 'a hundredfold');
+  assert.ok(Math.abs(at(12) - (1 + 119 * 0.5)) < 3, 'half way up at 12 s');
+  assert.ok(Math.abs(at(26) - 120) < 1e-6, 'a hundred and twenty times');
   assert.ok(house._th && house._th.T > 0.2, 'the house next to it heats up');
   const dent = w.e.dents[w.e.dents.length - 1];
   assert.ok(dent.r > L * 0.5 * 100 * 0.9, 'the ground under it is boiled away');

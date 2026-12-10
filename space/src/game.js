@@ -8,13 +8,13 @@ import { Scene } from './render/scene.js';
 import { hasSolidSurface, atmosphereTop } from './world/terrain.js';
 import { oceanOf } from './world/ocean.js';
 import { groundMaterial } from './world/features.js';
-import { Model, stepModels, modelMeta, MODEL_MIN, MODEL_MAX } from './world/models.js';
+import { Model, stepModels, modelMeta, MODEL_MIN, modelMax, stepSpace, settleSpace, launchToSpace, spaceAlt, syncSpace } from './world/models.js';
 import { ImpactFx, impactSize, addCrater } from './world/impacts.js';
 import { ModelFx } from './world/damage.js';
 import { RiftEvent } from './world/rift.js';
 import { Meteors } from './world/meteors.js';
 import { sound } from './core/sound.js';
-import { AU, clamp, TAU, wrapAngle } from './core/units.js';
+import { AU, clamp, TAU, wrapAngle, fmtDuration } from './core/units.js';
 
 export const WARPS = [1, 10, 100, 1000, 1e4, 1e5, 1e6, 3e6, 1e7];
 export const EPOCH = Date.UTC(2000, 0, 1, 12, 0, 0); // J2000
@@ -300,7 +300,10 @@ export class Game {
     let want = warp * dtReal;
     // Don't ask for more astronaut steps in one frame than a phone can run.
     if (ex.home && !ex.grounded && ex.alive) want = Math.min(want, ex.maxStep() * 20000);
+    const inSpace = this.models.some((m) => m.space);
+    const spaceEv = [];
     const onStep = (h) => {
+      if (inSpace) stepSpace(this.models, this.sys, h, spaceEv);
       if (!ex.home) return;
       ex.updateTides();
       ex.advance(h, warp > 0 ? h / warp : 0);
@@ -364,6 +367,11 @@ export class Game {
     this.sys.events.length = 0;
 
     this.hier = this.sys.hierarchy();
+    if (inSpace) {
+      settleSpace(this.models, this.sys, this.hier);
+      for (const e of spaceEv) this.emit('toast', { text: `${e.m.meta.name} ${e.burned.kind === 'star' ? 'vaporized in' : 'burned up and was crushed in'} ${e.burned.name}`, kind: 'warn' });
+      if (this.models.some((m) => m.dead)) { this.models = this.models.filter((m) => !m.dead); this.emit('models'); }
+    }
     if (ex.home) {
       ex.checkHome(this.hier);
       if (!ex.alive) {
@@ -401,20 +409,34 @@ export class Game {
     if (!meta) return 'Unknown model';
     const [wx, wy] = this.camera.toWorld(sx, sy);
     const b = this.sys.primaryAt(wx, wy, this.hier) || this.camera.ref;
-    if (!b || !hasSolidSurface(b)) return 'Models need solid ground: zoom down to a planet or moon';
+    if (!b) return 'Nowhere to put it';
     const rx = wx - b.x, ry = wy - b.y;
     const r = Math.hypot(rx, ry);
     const alt = r - b.radius;
-    if (alt > Math.max(50e3, meta.size * 400)) return 'Zoom down close to the ground to place a model';
-    const R = b.radius;
-    const phi = Math.atan2(ry, rx) - this.sys.planarAngle(b);
-    const s = (((phi % TAU) + TAU) % TAU) * R;
-    const bed = surfaceOf(b).heightAt(s / R);
     // Real size, unless the view is too wide to see it: then all models
     // placed at this zoom get the same enlargement (they keep their sizes
     // relative to each other). The menu's slider changes it later.
     const fit = (Math.min(this.camera.w, this.camera.h) * 0.12) / (10 * this.camera.scale);
     const scale = fit > 3 ? clamp(fit, 1, 100) : 1;
+    if (!hasSolidSurface(b) || alt > spaceAlt(b, meta.size * scale)) {
+      // Out in space: it is put on a circular orbit around what pulls
+      // hardest there, and real gravity flies it from then on.
+      if (alt < 0) return `That is inside ${b.name}: tap open space or solid ground`;
+      const m = new Model(key, b, 0, 0, scale);
+      const v = this.sys.circularVelocity(b, wx, wy);
+      launchToSpace(m, b, rx, ry, v.vx - b.vx, v.vy - b.vy);
+      m.angV = 0.15;
+      syncSpace(m, this.sys);
+      this.models.push(m);
+      this.emit('models');
+      const T = TAU * Math.sqrt(r ** 3 / b.gm);
+      this.emit('toast', { text: `${meta.name} placed in orbit around ${b.name} (one turn takes ${fmtDuration(T)})` });
+      return m;
+    }
+    const R = b.radius;
+    const phi = Math.atan2(ry, rx) - this.sys.planarAngle(b);
+    const s = (((phi % TAU) + TAU) % TAU) * R;
+    const bed = surfaceOf(b).heightAt(s / R);
     const m = new Model(key, b, s, Math.max(alt, bed), scale);
     this.models.push(m);
     this.emit('models');
@@ -446,6 +468,16 @@ export class Game {
 
   moveModel(m, p) {
     const f = this.modelFrame(m, p[0], p[1]);
+    if (m.space) {
+      // In space: it goes where the finger is (its body's frame doesn't turn under it).
+      m.s = f.s + m.grabOff.s; m.y = Math.max(f.y + m.grabOff.y, 0);
+      const b = m.body, th = m.s / b.radius + this.sys.planarAngle(b), r = b.radius + m.y;
+      m.space.x = r * Math.cos(th); m.space.y = r * Math.sin(th);
+      const now = performance.now();
+      m.track.push({ t: now, s: m.s, y: m.y });
+      while (m.track.length > 2 && now - m.track[0].t > 120) m.track.shift();
+      return;
+    }
     m.s = f.s + m.grabOff.s;
     // Not below the ground (the sea is fine: you can push it under).
     const R = m.body.radius;
@@ -462,6 +494,23 @@ export class Game {
     const tr = m.track || [];
     const a = tr[0], b = tr[tr.length - 1];
     const dt = a && b ? (b.t - a.t) / 1000 : 0;
+    if (m.space) {
+      // Let go in space: it orbits from where you left it; a flick adds to
+      // that (up to 1.5 × orbital speed, enough to send it away).
+      const q = m.space, ref = q.ref, r = Math.hypot(q.x, q.y) || 1;
+      const v = this.sys.circularVelocity(ref, ref.x + q.x, ref.y + q.y);
+      let fx = 0, fy = 0;
+      if (dt > 0.01 && performance.now() - b.t < 100) {
+        const vt = ((b.s - a.s) / dt) * (r / ref.radius), vr = (b.y - a.y) / dt;
+        const ux = q.x / r, uy = q.y / r;
+        fx = ux * vr - uy * vt; fy = uy * vr + ux * vt;
+        const cap = 1.5 * Math.hypot(v.vx - ref.vx, v.vy - ref.vy), f = Math.hypot(fx, fy);
+        if (f > cap) { fx *= cap / f; fy *= cap / f; }
+      }
+      q.vx = v.vx - ref.vx + fx; q.vy = v.vy - ref.vy + fy;
+      m.track = null;
+      return;
+    }
     if (dt > 0.01 && performance.now() - b.t < 100) {
       // Finger speed in the world's own turning frame, capped so a wild flick stays sane.
       const cap = 25 + 3 * m.size;
@@ -743,9 +792,12 @@ export class Game {
     this.models = [];
     for (const q of Array.isArray(data.models) ? data.models : []) {
       const b = this.sys.bodies.find((x) => x.id === q.body);
-      if (!b || !modelMeta(q.key) || !hasSolidSurface(b)) continue;
-      const m = new Model(q.key, b, +q.s || 0, +q.y || 0, clamp(+q.scale || 1, MODEL_MIN / (modelMeta(q.key)?.size || 1), MODEL_MAX / (modelMeta(q.key)?.size || 1)));
+      const sp = q.space && this.sys.bodies.find((x) => x.id === q.space.ref);
+      if (!b || !modelMeta(q.key) || (!hasSolidSurface(b) && !sp)) continue;
+      const meta = modelMeta(q.key);
+      const m = new Model(q.key, b, +q.s || 0, +q.y || 0, clamp(+q.scale || 1, MODEL_MIN / meta.size, modelMax(meta) / meta.size));
       m.vs = +q.vs || 0; m.vy = +q.vy || 0; m.ang = +q.ang || 0; m.flood = +q.flood || 0;
+      if (sp) { launchToSpace(m, sp, +q.space.x || 0, +q.space.y || 0, +q.space.vx || 0, +q.space.vy || 0); m.angV = +q.space.angV || 0; syncSpace(m, this.sys); }
       this.models.push(m);
     }
     this.warpIndex = clamp(+data.warpIndex || 0, 0, WARPS.length - 1);

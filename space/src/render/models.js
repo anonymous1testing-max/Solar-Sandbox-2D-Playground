@@ -14,6 +14,7 @@ attribute vec3 aPos; attribute vec3 aNrm; attribute vec3 aCol; attribute float a
 uniform mat3 uR; uniform vec2 uC; uniform float uK; uniform vec2 uView; uniform vec3 uPivot;
 uniform vec4 uMatA[24]; uniform float uRough[24];
 uniform float uRaw; uniform vec3 uNoff; uniform float uWob; uniform vec4 uW[6]; uniform vec4 uWt[6];
+uniform float uBoil; uniform float uTv;
 varying vec3 vN; varying vec3 vCol; varying vec4 vMat; varying float vRough; varying vec3 vP;
 // The stellar core's gas dents where it is hit, and rings like a bubble (Globe Playground's wobble).
 vec3 wobP(vec3 p) {
@@ -30,9 +31,21 @@ vec3 wobP(vec3 p) {
   }
   return p * (1.0 + d);
 }
+float vh(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float vn(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(vh(i), vh(i + vec3(1,0,0)), f.x), mix(vh(i + vec3(0,1,0)), vh(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(vh(i + vec3(0,0,1)), vh(i + vec3(1,0,1)), f.x), mix(vh(i + vec3(0,1,1)), vh(i + vec3(1,1,1)), f.x), f.y), f.z); }
 void main() {
   vec3 q = uRaw > 0.5 ? aPos : aPos / 32767.0 * 0.5;
   vec3 p0 = q - uPivot;
+  if (uBoil > 0.0) {
+    // Its plasma boils: convection swells and sinks the surface (seen at the edge).
+    vec3 n = normalize(p0);
+    float b = vn(n * 6.0 + vec3(uTv * 0.25, -uTv * 0.18, uTv * 0.21)) * 0.55
+            + vn(n * 15.0 + vec3(-uTv * 0.55, uTv * 0.45, uTv * 0.3)) * 0.3
+            + vn(n * 38.0 + vec3(uTv * 1.1, uTv * 0.9, -uTv)) * 0.15;
+    p0 *= 1.0 + (b - 0.5) * 0.05 * uBoil;
+  }
   if (uWob > 0.5) p0 = wobP(p0);
   vec3 p = uR * p0;
   vN = uR * (uRaw > 0.5 ? aNrm : aNrm / 127.0);
@@ -59,6 +72,16 @@ float n3(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
              mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }
 float fbm(vec3 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * n3(p); p *= 2.03; a *= 0.5; } return s; }
 vec3 hue(vec3 c, float a) { const vec3 k = vec3(0.57735); float ca = cos(a); return c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca); }
+// Distance to the nearest of a jittered lattice of points: convection cells.
+float worley(vec3 p) {
+  vec3 i = floor(p), f = fract(p); float d = 8.0;
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) {
+    vec3 g = vec3(float(x), float(y), float(z));
+    vec3 o = vec3(h3(i + g), h3(i + g + 11.3), h3(i + g + 27.1));
+    vec3 r = g + o - f; d = min(d, dot(r, r));
+  }
+  return sqrt(d);
+}
 vec3 hsl(float h) { return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0); }
 void main() {
   vec3 N = normalize(vN);
@@ -109,12 +132,25 @@ void main() {
     vec3 q = vP * 5.0;
     float n = fbm(q + vec3(uTime * 0.35, -uTime * 0.21, uTime * 0.18));
     float fil = fbm(q * 2.8 + vec3(n * 2.0, uTime * 0.7, 0.0));
-    float gran = smoothstep(0.45, 0.8, fil);
-    float limb = pow(1.0 - max(N.z, 0.0), 2.0);
+    // Granulation: hot plasma wells up in the middle of each convection cell
+    // and sinks, cooler and darker, in the lanes between (two sizes of cell).
+    vec3 sn = normalize(vP);
+    float c1 = worley(sn * 18.0 + vec3(n * 1.4, uTime * 0.05, -uTime * 0.04));
+    float c2 = worley(sn * 58.0 + vec3(fil * 2.2, -uTime * 0.11, uTime * 0.09));
+    float gran = smoothstep(0.95, 0.2, c2) * (0.6 + 0.4 * smoothstep(1.0, 0.3, c1));
+    float lane = smoothstep(0.55, 1.05, c2) * 0.55 + smoothstep(0.7, 1.1, c1) * 0.45;
+    // Dark, cooler spots where the field is knotted.
+    float spot = smoothstep(0.66, 0.74, fbm(sn * 3.0 + vec3(uTime * 0.02, 3.0, 1.0)));
+    float mu = max(N.z, 0.0);
+    float limb = pow(1.0 - mu, 2.0);
     vec3 c = mix(vec3(0.12, 0.012, 0.025), vec3(0.55, 0.025, 0.018), smoothstep(0.25, 0.5, n));
     c = mix(c, vec3(1.0, 0.16, 0.018), smoothstep(0.45, 0.7, n));
-    c = mix(c, vec3(1.0, 0.68, 0.2), gran);
-    col = c * 1.6 + vec3(1.0, 0.23, 0.035) * (gran * 0.52 + limb * 0.55 + uHeat * 0.18);
+    c = mix(c, vec3(1.0, 0.68, 0.2), gran * (0.35 + 0.4 * smoothstep(0.35, 0.65, fil)));
+    c *= 1.0 - 0.32 * lane;
+    c = mix(c, vec3(0.08, 0.01, 0.005), spot * 0.85);
+    // Limb darkening: the edge is dimmer and redder, as on a real star.
+    float ld = 0.4 + 0.6 * pow(mu, 0.55);
+    col = c * 1.7 * ld + vec3(1.0, 0.23, 0.035) * (gran * 0.4 * ld + limb * 0.45 + uHeat * 0.18);
     col *= 1.0 + uHeat * 0.2;
     if (uSoft > 0.0) {
       // The critical star's skin is soft: it frays into glowing gas at the edge.
@@ -178,7 +214,7 @@ function init() {
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
     const U = {};
-    for (const n of ['uR', 'uC', 'uK', 'uView', 'uPivot', 'uMatA', 'uRough', 'uL', 'uSun', 'uSky', 'uTime', 'uRainbow', 'uPlasma', 'uRaw', 'uNoff', 'uWob', 'uW', 'uWt', 'uD1', 'uD2', 'uD3', 'uSoft', 'uHeat', 'uGlow']) U[n] = gl.getUniformLocation(prog, n);
+    for (const n of ['uR', 'uC', 'uK', 'uView', 'uPivot', 'uMatA', 'uRough', 'uL', 'uSun', 'uSky', 'uTime', 'uRainbow', 'uPlasma', 'uRaw', 'uNoff', 'uWob', 'uW', 'uWt', 'uD1', 'uD2', 'uD3', 'uSoft', 'uHeat', 'uGlow', 'uBoil', 'uTv']) U[n] = gl.getUniformLocation(prog, n);
     const A = {};
     for (const n of ['aPos', 'aNrm', 'aCol', 'aMat']) A[n] = gl.getAttribLocation(prog, n);
     Object.assign(G, { ok: true, canvas, gl, prog, U, A, bytes: null, uint32: !!gl.getExtension('OES_element_index_uint') });
@@ -194,7 +230,7 @@ function mesh(meta) {
   if (m) return m;
   const gl = G.gl;
   let arr;
-  if (meta.proc === 'core') arr = sphereMesh(3);
+  if (meta.proc === 'core') arr = sphereMesh(6); // 81,920 triangles: smooth at any size, even filling the screen
   else {
     if (!G.bytes) G.bytes = decode();
     const o = meta.off, nv = meta.nv;
@@ -266,6 +302,8 @@ function drawMesh(meta, m, o) {
   gl.uniform1f(U.uSoft, o.soft || 0);
   gl.uniform1f(U.uHeat, o.heat || 0);
   gl.uniform1f(U.uGlow, o.glow || 0);
+  gl.uniform1f(U.uBoil, meta.proc === 'core' ? 1 : 0);
+  gl.uniform1f(U.uTv, (performance.now() / 1000) % 1000);
   setDamage(o.dmg);
   setMats(meta);
   const bind = (b, loc, size, type, norm) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, type, norm, 0, 0); };

@@ -12,7 +12,7 @@ import { WARPS } from '../game.js';
 import { GROUPS } from '../data/bodies.js';
 import { surfaceStats } from '../physics/system.js';
 import { ENGINES } from '../physics/explorer.js';
-import { MODEL_MIN, MODEL_MAX } from '../world/models.js';
+import { MODEL_MIN, modelMax } from '../world/models.js';
 import { hasSolidSurface, airPressure, airTemp, atmosphereTop, isFluidWorld, interiorAt, interiorLayer } from '../world/terrain.js';
 import {
   G, G0, AU, DAY, HOUR, EARTH_MASS, clamp, TAU,
@@ -256,7 +256,7 @@ export class UI {
     // model again: the thumb is back in the middle and you can keep going.
     const cur = m.size;
     const size = slider('Size', {
-      min: Math.max(MODEL_MIN, cur / 100), max: Math.min(MODEL_MAX, cur * 100), log: true, value: cur, id: 'mm-size',
+      min: Math.max(MODEL_MIN, cur / 100), max: Math.min(modelMax(m.meta), cur * 100), log: true, value: cur, id: 'mm-size',
       fmt: (v) => fmtDistance(v),
       right: (v) => { const k = v / base; return `${k < 10 ? k.toPrecision(k < 0.01 ? 1 : 2).replace(/\.0+$/, '') : Math.round(k).toLocaleString('en-US')}×`; },
       oninput: (v) => { m.scale = v / base; },

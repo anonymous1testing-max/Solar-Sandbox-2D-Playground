@@ -1160,9 +1160,11 @@ await test('orbit helper: the habitable zone and a live temperature that changes
   await page.click('text=Adjust position');
   await wait(page, 200);
   const at = await ev(page, () => { const g = window.__space.game, b = window.__space.ui.build.ghost.body; return g.camera.toScreen(b, 0, 0); });
+  // The world being edited is lifted above the panel, so the Sun has moved on screen too.
+  const sun2 = await ev(page, () => { const g = window.__space.game; return g.camera.toScreen(g.sys.get('sun'), 0, 0); });
   await page.mouse.move(at[0], at[1]);
   await page.mouse.down();
-  await page.mouse.move(sunAt[0] - AUpx * 0.24, sunAt[1] - AUpx * 0.32, { steps: 10 });
+  await page.mouse.move(sun2[0] - AUpx * 0.24, sun2[1] - AUpx * 0.32, { steps: 10 });
   const t2 = await temp();
   await page.mouse.up();
   const c = (t) => parseInt(t.text.replace('−', '-'), 10);
@@ -1170,6 +1172,55 @@ await test('orbit helper: the habitable zone and a live temperature that changes
   await page.click('#bp-cancel');
   await wait(page, 200);
   assert(await ev(page, () => document.getElementById('temp-badge').classList.contains('hidden')), 'hidden once done');
+});
+
+await test('a model placed in space goes into orbit and stays on it', async (page) => {
+  await ev(page, () => { const g = window.__space.game; window.__toasts = []; g.on((t, d) => { if (t === 'toast') window.__toasts.push(d.text); }); });
+  await ev(page, () => { const g = window.__space.game, e = g.sys.get('earth'); g.followBody(e, false); g.camera.scale = Math.min(g.camera.w, g.camera.h) / (8 * e.radius); g.zoomTarget = null; g.select(null); });
+  await wait(page, 600);
+  const r = await ev(page, () => {
+    const g = window.__space.game, e = g.sys.get('earth');
+    const [sx, sy] = g.camera.toScreen(e, 0, 0);
+    const m = g.addModel('satellite', sx + e.radius * 1.6 * g.camera.scale * Math.cos(g.camera.rot), sy - e.radius * 1.6 * g.camera.scale * Math.sin(g.camera.rot));
+    return typeof m === 'string' ? m : { space: !!m.space, r: Math.hypot(m.space.x, m.space.y) / e.radius };
+  });
+  assert(r.space, `placed in space: ${JSON.stringify(r)}`);
+  assert(await ev(page, () => (window.__toasts || []).some((t) => /orbit around Earth/.test(t))), 'told it is in orbit');
+  const a0 = await ev(page, () => { const m = window.__space.game.models[0]; return Math.atan2(m.space.y, m.space.x); });
+  await ev(page, () => { window.__space.game.warpIndex = 3; });
+  const rs = [];
+  for (let i = 0; i < 4; i++) { await wait(page, 600); rs.push(await ev(page, () => { const g = window.__space.game, m = g.models[0]; return m?.space ? Math.hypot(m.space.x, m.space.y) / g.sys.get('earth').radius : 0; })); }
+  const a1 = await ev(page, () => { const m = window.__space.game.models[0]; return Math.atan2(m.space.y, m.space.x); });
+  await page.screenshot({ path: path.join(shots, 'b9-satellite-in-orbit.png') });
+  assert(rs.every((x) => Math.abs(x - r.r) < r.r * 0.02), `kept its height: ${rs.map((x) => x.toFixed(3))}`);
+  assert(Math.abs(a1 - a0) > 0.05, 'it moved round the Earth');
+});
+
+await test('a stellar core as big as a world heats it red-hot, and boils it away once it goes critical', async (page) => {
+  await ev(page, () => { const g = window.__space.game; window.__toasts = []; g.on((t, d) => { if (t === 'toast') window.__toasts.push(d.text); }); });
+  await ev(page, () => { const g = window.__space.game, e = g.sys.get('earth'); g.followBody(e, false); g.camera.scale = Math.min(g.camera.w, g.camera.h) / (14 * e.radius); g.zoomTarget = null; g.select(null); });
+  await wait(page, 600);
+  const r = await ev(page, () => {
+    const g = window.__space.game, e = g.sys.get('earth');
+    const [sx, sy] = g.camera.toScreen(e, 0, 0);
+    const m = g.addModel('core', sx, sy - e.radius * g.camera.scale);
+    if (typeof m === 'string') return m;
+    m.scale = 4 * e.radius / m.meta.size; // twice Earth across
+    return { size: m.size };
+  });
+  assert(r.size > 2e7, `a world-sized core: ${JSON.stringify(r)}`);
+  await wait(page, 2500);
+  const hot = await ev(page, () => window.__space.game.sys.get('earth').scorch);
+  assert(hot > 0.3, `the Earth glows: scorch ${hot}`);
+  await page.screenshot({ path: path.join(shots, 'b9b-core-heats-world.png') });
+  await ev(page, () => { const g = window.__space.game; g.modelFx.starImpact(g.models.find((q) => q.meta.proc === 'core')); });
+  const slow = await ev(page, () => window.__space.game.modelFx.stars[0].expand);
+  assert(slow > 30, `a big core swells slower: ${slow} s`);
+  await ev(page, () => { const g = window.__space.game; for (let i = 0; i < 140; i++) g.modelFx.step(0.05); });
+  await wait(page, 600);
+  const st = await ev(page, () => { const g = window.__space.game, st = g.modelFx.stars[0]; return { earth: !!g.sys.get('earth'), anchor: !!st?.anchor, toast: (window.__toasts || []).some((t) => /Earth boiled away/.test(t)) }; });
+  await page.screenshot({ path: path.join(shots, 'b9c-world-boiled-away.png') });
+  assert(!st.earth && st.anchor && st.toast, `the Earth boiled away inside it: ${JSON.stringify(st)}`);
 });
 
 await browser.close();

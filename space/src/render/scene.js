@@ -373,6 +373,7 @@ export class Scene {
         }
       }
       this.stats.features = drawSurfaceFeatures(this, ctx, sys, prof);
+      if (b.scorch > 0.01) drawMolten(ctx, prof, b.scorch, fill);
     }
   }
 
@@ -931,4 +932,79 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
+}
+
+// Glowing rock and magma by temperature (0 dull red … 1 orange … 2 yellow-white), 0–255.
+function heatRgb(t) {
+  const st = (a, b, x) => { const u = clamp((x - a) / (b - a), 0, 1); return u * u * (3 - 2 * u); };
+  const mixv = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
+  let c = mixv([0, 0, 0], [140, 8, 0], st(0, 0.35, t));
+  c = mixv(c, [255, 56, 5], st(0.3, 0.8, t));
+  c = mixv(c, [255, 148, 30], st(0.75, 1.3, t));
+  return mixv(c, [255, 237, 184], st(1.25, 2, t));
+}
+
+/**
+ * The ground of a world a star is cooking, seen close up: the crust glows
+ * along its cracks, then melts into boiling magma that spits blobs up.
+ */
+function drawMolten(ctx, prof, T, fill) {
+  const { n, pts, path, s } = prof;
+  const t = performance.now() / 1000;
+  const seed = (s.seed % 1000) * 0.37;
+  ctx.save();
+  ctx.globalAlpha = fill;
+  ctx.globalCompositeOperation = 'lighter';
+  // A molten layer glowing up through the ground under the surface.
+  ctx.save();
+  ctx.clip(path);
+  const midI = n >> 1;
+  const x0 = pts[midI * 2], y0 = pts[midI * 2 + 1];
+  const depth = 260 * Math.min(1.5, T);
+  const nx = pts[n * 2 + 1] - pts[1], ny = -(pts[n * 2] - pts[0]);
+  const nl = Math.hypot(nx, ny) || 1;
+  const g = ctx.createLinearGradient(x0, y0, x0 - (nx / nl) * depth, y0 - (ny / nl) * depth);
+  const c = heatRgb(0.35 + T * 0.55);
+  g.addColorStop(0, `rgba(${c.map(Math.round).join(',')},${Math.min(0.9, 0.25 + T * 0.45)})`);
+  g.addColorStop(1, `rgba(${c.map(Math.round).join(',')},0)`);
+  ctx.fillStyle = g;
+  ctx.fill(path);
+  ctx.restore();
+  // The surface itself: cracked, glowing crust, boiling where it has melted.
+  ctx.lineCap = 'round';
+  for (let i = 0; i < n; i++) {
+    const u = i / n;
+    const w = Math.sin(u * 37 + seed + t * 0.7) * 0.5 + Math.sin(u * 91 - t * 1.9 + seed * 2) * 0.3 + Math.sin(u * 211 + t * 3.1) * 0.2;
+    const crack = Math.max(0, 1 - Math.abs(Math.sin(u * 53 + seed)) * 6);
+    const tt = Math.max(crack * Math.min(1, T * 2.5), (T - 0.4) * (0.75 + 0.45 * w)) * (0.7 + 0.5 * T);
+    if (tt < 0.05) continue;
+    const col = heatRgb(tt);
+    ctx.strokeStyle = `rgba(${col.map(Math.round).join(',')},${Math.min(1, 0.35 + tt * 0.5)})`;
+    ctx.lineWidth = 3 + 10 * Math.min(1.5, tt);
+    ctx.beginPath();
+    ctx.moveTo(pts[i * 2], pts[i * 2 + 1]);
+    ctx.lineTo(pts[i * 2 + 2], pts[i * 2 + 3]);
+    ctx.stroke();
+  }
+  // Boiling: blobs of magma burst up from the surface and fall back.
+  if (T > 0.9) {
+    const k = Math.min(1, (T - 0.9) / 0.6);
+    for (let j = 0; j < 26; j++) {
+      const ph = (t * (0.6 + (j % 5) * 0.13) + j * 0.618) % 1;
+      const i = Math.floor((((j * 0.754877 + Math.floor(t * 0.6 + j * 0.618) * 0.31) % 1) + 1) % 1 * n);
+      const ax = pts[i * 2], ay = pts[i * 2 + 1];
+      const bx = pts[Math.min(n, i + 1) * 2], by = pts[Math.min(n, i + 1) * 2 + 1];
+      let ux = by - ay, uy = -(bx - ax);
+      const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
+      if (ux * nx + uy * ny > 0) { ux = -ux; uy = -uy; } // outward, away from the ground
+      const hgt = 4 * ph * (1 - ph) * (20 + 45 * k) * (0.5 + (j % 3) * 0.3);
+      const r = (2 + (j % 4)) * (1 - ph * 0.6) * (0.8 + k);
+      const col = heatRgb(1.1 + 0.6 * (1 - ph));
+      ctx.fillStyle = `rgba(${col.map(Math.round).join(',')},${0.85 * k})`;
+      ctx.beginPath();
+      ctx.arc(ax + ux * hgt, ay + uy * hgt, r, 0, TAU);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
 }

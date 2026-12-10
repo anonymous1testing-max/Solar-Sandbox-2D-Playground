@@ -23,7 +23,9 @@ import { surfaceOf } from '../physics/explorer.js';
 import { airDensity, soundSpeed as cSound } from './terrain.js';
 import { oceanOf } from './ocean.js';
 import { fracture } from './fracture.js';
-import { StellarEvent } from './stellar.js';
+import { StellarEvent, stellarHeat } from './stellar.js';
+import { frameToSpace } from './models.js';
+import { sound } from '../core/sound.js';
 
 export const STR = [7, 34, 140, 700]; // kPa: fragile, normal, hardened, bunker
 const SHATTER_S = 4;
@@ -213,6 +215,16 @@ export class ModelFx {
   // ---------- special models --------------------------------------------
 
   /** The stellar core is destroyed and goes critical where it is. */
+  /** How close and big a sphere at (X, Y) of radius r looks: 0..1, for the loudness. */
+  nearOf(X, Y, r) {
+    const cam = this.game.camera;
+    if (!cam) return 1;
+    const [sx, sy] = cam.toScreen(null, X, Y);
+    const rp = r * cam.scale, D = Math.max(cam.w, cam.h, 1);
+    const off = Math.max(0, Math.hypot(sx - cam.w / 2, sy - cam.h / 2) - rp) / D;
+    return clamp(1.3 - off, 0, 1) * clamp(Math.log10(1 + rp) / 2 + 0.15, 0.1, 1);
+  }
+
   starImpact(m) {
     const i = this.game.models.indexOf(m);
     if (i < 0) return false;
@@ -220,6 +232,8 @@ export class ModelFx {
     this.game.emit('models');
     this.stars.push(new StellarEvent(this, m));
     this.toast('💥 Stellar core destroyed — it goes critical!');
+    const [X, Y] = this.stars[this.stars.length - 1].centreWorld();
+    sound.ignite(this.nearOf(X, Y, m.size / 2));
     return true;
   }
 
@@ -466,14 +480,53 @@ export class ModelFx {
   // ---------- each frame ------------------------------------------------
 
   step(dt) {
-    if (!(dt > 0)) return;
+    if (!(dt > 0)) { sound.stellar(0); return; }
     dt = Math.min(dt, 0.05);
     this.clock += dt;
     if (this.q.length) {
       const due = this.q.filter((e) => e.at <= this.clock);
       if (due.length) { this.q = this.q.filter((e) => e.at > this.clock); for (const e of due) this.apply(e); }
     }
+    // Worlds cooked by a star (a critical one, or a core bigger than they are):
+    // they heat up quickly and cool down slowly, over a minute or so.
+    const sys = this.game.sys;
+    const cores = this.game.models.filter((m) => m.meta.proc === 'core' && !m.dead);
+    const heating = this.stars.length || cores.length || this.hot;
+    if (heating) for (const b of sys.bodies) b._heatT = 0;
     for (const st of this.stars) st.step(dt);
+    let roar = 0, heat = 0.3;
+    for (const m of cores) {
+      // A whole, unbroken core is a small star too: made as big as a world, it cooks it.
+      const b = m.body, r = m.size / 2;
+      if (r < b.radius * 0.1 || !sys.bodies.includes(b)) continue;
+      const R = b.radius, th = m.s / R + sys.planarAngle(b), rr = R + m.y + (m.space ? 0 : r);
+      const X = b.x + rr * Math.cos(th), Y = b.y + rr * Math.sin(th);
+      stellarHeat(sys, X, Y, r, dt, (w) => {
+        for (const q of this.game.models) if (q.body === w && !q.space && q.meta.proc === 'core') frameToSpace(q, sys);
+        this.game.removeBody(w);
+        this.toast(`☄️ ${w.name} boiled away inside the stellar core`);
+        sound.vaporize(this.nearOf(X, Y, r));
+      });
+      roar = Math.max(roar, this.nearOf(X, Y, r) * clamp(r / b.radius, 0, 1) * 0.6);
+    }
+    for (const st of this.stars) {
+      if (st.done || st.age > st.colEnd) continue;
+      const [X, Y] = st.centreWorld();
+      const live = smooth(0, 1.5, st.age) * (1 - smooth(st.colStart, st.colEnd, st.age));
+      roar = Math.max(roar, this.nearOf(X, Y, st.radius) * live);
+      heat = Math.max(heat, live);
+    }
+    sound.stellar(roar, heat);
+    if (heating) {
+      let hot = false;
+      for (const b of sys.bodies) {
+        const T = b._heatT || 0, c = b.scorch || 0;
+        b.scorch = c + (T - c) * (1 - Math.exp(-dt * (T > c ? 2.5 : 1 / 40)));
+        if (b.scorch < 0.004) b.scorch = 0;
+        if (b.scorch > 0) hot = true;
+      }
+      this.hot = hot;
+    }
     for (const st of this.stars) if (st.done && st.dry) this.dries.push({ oc: st.ocean || st.pitSea, z: st.dry });
     this.stars = this.stars.filter((st) => !st.done);
     for (const r of this.rifts) r.step(dt);
@@ -481,7 +534,6 @@ export class ModelFx {
     for (const bm of this.booms) bm.step(dt);
     this.booms = this.booms.filter((bm) => !bm.done);
     this.thermTick(dt);
-    const sys = this.game.sys;
     for (const f of this.frags) if (sys.bodies.includes(f.body)) this.stepFrag(f, dt); else f.dead = true;
     if (this.frags.some((f) => f.dead)) this.frags = this.frags.filter((f) => !f.dead);
     this.flash = Math.max(0, this.flash - dt * 4);
@@ -493,5 +545,5 @@ export class ModelFx {
     this.scorches = this.scorches.filter((sc) => sc.age < sc.life && sys.bodies.includes(sc.body));
   }
 
-  clear() { for (const st of this.stars) { const oc = st.ocean || st.pitSea; if (st.dry && oc?.dry) oc.dry = oc.dry.filter((z) => z !== st.dry); } for (const d of this.dries) if (d.oc.dry) d.oc.dry = d.oc.dry.filter((z) => z !== d.z); this.dries = []; this.q = []; this.frags = []; this.stars = []; this.rifts = []; this.booms = []; this.scorches = []; this.flash = 0; this.glow = 0; }
+  clear() { sound.stellar(0); for (const st of this.stars) { const oc = st.ocean || st.pitSea; if (st.dry && oc?.dry) oc.dry = oc.dry.filter((z) => z !== st.dry); } for (const d of this.dries) if (d.oc.dry) d.oc.dry = d.oc.dry.filter((z) => z !== d.z); this.dries = []; this.q = []; this.frags = []; this.stars = []; this.rifts = []; this.booms = []; this.scorches = []; this.flash = 0; this.glow = 0; }
 }

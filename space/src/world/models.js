@@ -11,12 +11,16 @@
 import { MODEL_META } from '../data/models-data.js';
 import { clamp, TAU } from '../core/units.js';
 import { oceanOf, WATER_DENSITY } from './ocean.js';
-import { airDensity } from './terrain.js';
+import { airDensity, hasSolidSurface } from './terrain.js';
 
 export const MODELS = MODEL_META;
 /** How small and how big a model can be made (m, its longest side). */
 export const MODEL_MIN = 0.01, MODEL_MAX = 200e3;
+/** The Sun's diameter: a Stellar Core can be made as big as the Sun. */
+export const CORE_MAX = 1.3927e9;
 export const modelMeta = (id) => MODELS.find((m) => m.id === id);
+/** The biggest a model can be made (m, its longest side). */
+export const modelMax = (meta) => (meta?.proc === 'core' ? CORE_MAX : MODEL_MAX);
 export const MODEL_GROUPS = [['vehicle', 'Vehicles'], ['space', 'Spacecraft'], ['building', 'Buildings'], ['nature', 'Nature'], ['machine', 'Objects']];
 
 // How each is turned toward you: vehicles side-on, others three-quarter.
@@ -43,6 +47,10 @@ export class Model {
     this.grounded = false;
     this.screen = null; // where it was drawn: { x, y, r }
     this.held = false; // being dragged by a finger
+    // In space: { ref, x, y, vx, vy }, position and velocity (m, m/s) relative
+    // to the body `ref`, in the non-turning frame. Real N-body gravity flies
+    // it; s and y are then kept up to date as where it is over `body`.
+    this.space = null;
   }
 
   get size() { return this.meta.size * this.scale; }
@@ -65,11 +73,138 @@ export class Model {
   get mass() { return this.density * this.volume; }
 
   serialize() {
-    return { key: this.key, body: this.body.id, s: this.s, y: this.y, vs: this.vs, vy: this.vy, ang: this.ang, scale: this.scale, flood: this.flood };
+    const o = { key: this.key, body: this.body.id, s: this.s, y: this.y, vs: this.vs, vy: this.vy, ang: this.ang, scale: this.scale, flood: this.flood };
+    const q = this.space;
+    if (q) o.space = { ref: q.ref.id, x: q.x, y: q.y, vx: q.vx, vy: q.vy, angV: this.angV };
+    return o;
   }
 }
 
 const wrap = (s, circ) => ((s % circ) + circ) % circ;
+
+// ---------------------------------------------------------------------------
+// Models in space. Above a world's air (or a little above an airless one) a
+// model flies under the real gravity of every body, like a tiny moon; below
+// that it is handed to the ground physics above (falling, air drag, heating,
+// landing). Thrown hard enough from a small moon, it leaves for space.
+
+/** Height (m) above which a model over `b` flies in space. */
+export function spaceAlt(b, size = 1) {
+  const R = b.radius;
+  const top = b.atmo && hasGround(b) ? clamp(b.atmo.H * 12, 20e3, 150e3) : clamp(R * 0.02, 30, 20e3);
+  return Math.max(top, size * 3);
+}
+
+const hasGround = hasSolidSurface;
+
+/** Put a model into space at (x, y) relative to `ref` with velocity (vx, vy) relative to it. */
+export function launchToSpace(m, ref, x, y, vx, vy) {
+  m.space = { ref, x, y, vx, vy };
+  m.grounded = false; m.sub = 0;
+  m.body = ref;
+}
+
+/** A surface model (s, y, vs, vy over m.body) → in space, keeping its true motion. */
+export function frameToSpace(m, sys) {
+  const b = m.body, R = b.radius;
+  const th = m.s / R + sys.planarAngle(b), r = R + m.y;
+  const ux = Math.cos(th), uy = Math.sin(th);
+  // Turning frame → inertial: v = v_frame + ω × r.
+  const w = sys.planarSpin(b);
+  const vt = m.vs * (r / R) + w * r;
+  launchToSpace(m, b, ux * r, uy * r, ux * m.vy - uy * vt, uy * m.vy + ux * vt);
+}
+
+/** Keep s and y (where it is over its body) in step with its position in space. */
+export function syncSpace(m, sys) {
+  const q = m.space, b = q.ref, R = b.radius;
+  const r = Math.hypot(q.x, q.y);
+  const phi = Math.atan2(q.y, q.x) - sys.planarAngle(b);
+  const circ = TAU * R;
+  let s = wrap(phi * R, circ);
+  s += Math.round((m.s - s) / circ) * circ; // stay on the same lap (no jump in the drawing)
+  m.s = s; m.y = r - R;
+}
+
+/** Hand a model in space to the ground physics of body b (it has come down into the air). */
+function spaceToFrame(m, sys, b, X, Y, VX, VY) {
+  const px = X - b.x, py = Y - b.y, r = Math.hypot(px, py) || 1;
+  const ux = px / r, uy = py / r;
+  const w = sys.planarSpin(b);
+  const vx = VX - b.vx + w * py, vy = VY - b.vy - w * px; // in the turning frame
+  m.space = null;
+  m.body = b;
+  m.y = r - b.radius;
+  const circ = TAU * b.radius;
+  m.s = wrap((Math.atan2(py, px) - sys.planarAngle(b)) * b.radius, circ);
+  m.vy = vx * ux + vy * uy;
+  m.vs = (-vx * uy + vy * ux) * (b.radius / r);
+  m.grounded = false;
+}
+
+/**
+ * Fly the models in space for h seconds (the bodies have just moved h).
+ * Returns models that fell into a world with no ground (burned up), as events.
+ */
+export function stepSpace(models, sys, h, events = null) {
+  if (!(h > 0)) return;
+  const bs = sys.bodies;
+  for (const m of models) {
+    const q = m.space;
+    if (!q || m.held || m.frozen || m.dead) continue;
+    if (!bs.includes(q.ref)) {
+      // Its body is gone: carry on from where that body was.
+      const near = bs.reduce((a, b) => (Math.hypot(b.x - q.ref.x, b.y - q.ref.y) < Math.hypot(a.x - q.ref.x, a.y - q.ref.y) ? b : a), bs[0]);
+      if (!near) { m.dead = true; continue; }
+      q.x += q.ref.x - near.x; q.y += q.ref.y - near.y; q.vx += q.ref.vx - near.vx; q.vy += q.ref.vy - near.vy;
+      q.ref = near; m.body = near;
+    }
+    let left = h, guard = 0;
+    while (left > 0 && guard++ < 400) {
+      const ref = q.ref;
+      const X = ref.x + q.x, Y = ref.y + q.y;
+      let ax = 0, ay = 0, dyn = Infinity, down = null;
+      for (const b of bs) {
+        const dx = b.x - X, dy = b.y - Y;
+        const r2 = dx * dx + dy * dy, r = Math.sqrt(r2);
+        ax += (b.gm * dx) / (r2 * r); ay += (b.gm * dy) / (r2 * r);
+        const d = (r2 * r) / b.gm;
+        if (d < dyn) dyn = d;
+        if (!down && r - b.radius < (hasGround(b) ? spaceAlt(b, m.size) * 0.85 : 0)) down = b;
+      }
+      if (down) {
+        const VX = ref.vx + q.vx, VY = ref.vy + q.vy;
+        if (hasGround(down)) spaceToFrame(m, sys, down, X, Y, VX, VY);
+        else { m.dead = true; if (events) events.push({ m, burned: down }); }
+        break;
+      }
+      // Relative to its body, which itself is pulled by everything else.
+      ax -= ref.ax || 0; ay -= ref.ay || 0;
+      const hs = Math.min(left, 0.02 * Math.sqrt(dyn));
+      q.vx += ax * hs; q.vy += ay * hs;
+      q.x += q.vx * hs; q.y += q.vy * hs;
+      left -= hs;
+    }
+    m.ang += m.angV * h;
+    if (m.ang > Math.PI || m.ang < -Math.PI) m.ang -= TAU * Math.round(m.ang / TAU);
+  }
+}
+
+/** Re-anchor models in space to the body whose pull they are under now, and update s and y. */
+export function settleSpace(models, sys, hier) {
+  for (const m of models) {
+    const q = m.space;
+    if (!q || m.dead) continue;
+    const X = q.ref.x + q.x, Y = q.ref.y + q.y;
+    const p = sys.primaryAt(X, Y, hier);
+    if (p && p !== q.ref) {
+      q.x = X - p.x; q.y = Y - p.y;
+      q.vx += q.ref.vx - p.vx; q.vy += q.ref.vy - p.vy;
+      q.ref = p; m.body = p;
+    }
+    syncSpace(m, sys);
+  }
+}
 
 /** Advance every model by dt seconds of game time. */
 export function stepModels(models, sys, dt, surfaceOf, events = null) {
@@ -77,7 +212,9 @@ export function stepModels(models, sys, dt, surfaceOf, events = null) {
   for (const m of models) {
     const b = m.body;
     if (!sys.bodies.includes(b)) { m.dead = true; continue; }
-    if (m.held || m.frozen) continue; // in your hand (it goes where your finger goes), or caught in a rift
+    if (m.held || m.frozen || m.space) continue; // in your hand (it goes where your finger goes), caught in a rift, or in space
+    // Flown up out of the air (thrown off a small moon, say): now it is in space.
+    if (m.y > spaceAlt(b, m.size) && (m.vy > 0 || !m.grounded)) { frameToSpace(m, sys); continue; }
     const surf = surfaceOf(b);
     const R = b.radius;
     const circ = TAU * R;

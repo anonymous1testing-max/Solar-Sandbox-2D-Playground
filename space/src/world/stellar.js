@@ -21,8 +21,32 @@ import { clamp, TAU } from '../core/units.js';
 import { surfaceOf } from '../physics/explorer.js';
 import { oceanOf } from './ocean.js';
 import { smooth, thOf, dmgOf, dS, centre, gravity } from './damage.js';
+import { frameToSpace } from './models.js';
+import { sound } from '../core/sound.js';
 
 const WOB_N = 6;
+/** How many times its own size a critical core swells to. */
+export const PEAK = 120;
+
+/**
+ * A star of radius r centred at (X, Y) cooks the worlds round it: a world the
+ * star fills the sky of, and has grown bigger than, heats up (glowing seams,
+ * then a sea of boiling magma: body._heatT, 0…1.6); one swallowed whole
+ * boils away inside it after a moment (swallow(b) is called).
+ */
+export function stellarHeat(sys, X, Y, r, dt, swallow, skip = null) {
+  for (const b of [...sys.bodies]) {
+    if (b.kind === 'star' || b === skip) continue;
+    const d = Math.hypot(b.x - X, b.y - Y);
+    const heat = 1.6 * smooth(0.2, 1.0, r / Math.max(d, 1)) * smooth(0.1, 2.0, r / b.radius);
+    if (heat > (b._heatT || 0)) b._heatT = heat;
+    if (d + b.radius < r) {
+      // Inside: it melts and boils away, the faster the more the star dwarfs it.
+      b._vapT = (b._vapT || 0) + dt;
+      if (b._vapT > clamp(2.5 * Math.sqrt(b.radius / r) + 0.6, 0.6, 3)) { b._vapT = 0; swallow(b); }
+    } else if (b._vapT) b._vapT = Math.max(0, b._vapT - dt);
+  }
+}
 const rnd = (a, b) => a + Math.random() * (b - a);
 const cnt = (x, budget) => Math.max(0, Math.min(budget, Math.floor(x) + (Math.random() < x % 1 ? 1 : 0)));
 const wrapS = (s, C) => ((s % C) + C) % C;
@@ -36,7 +60,11 @@ export class StellarEvent {
     this.s = m.s;
     this.y = m.y + this.base; // its middle
     this.age = 0;
-    this.expand = 24; this.hold = 5; this.collapse = 14; this.boom = 0.65;
+    // Bigger cores swell a little more slowly (a Sun-sized one takes about 1.75× as long).
+    this.slow = 1 + 0.085 * Math.log10(Math.max(1, this.base));
+    this.expand = 24 * this.slow; this.hold = 5 * this.slow; this.collapse = 14 * this.slow; this.boom = 0.65;
+    this.anchor = null; // once its world has boiled away: where that world was
+    this.lastT = fx.game.sys.t;
     this.wob = [];
     this.frags = [];
     this.vapR = 0; this.vapMax = 0; this.dent = null; this.dentT = 0;
@@ -62,9 +90,9 @@ export class StellarEvent {
 
   growth() {
     const a = this.age, ex = this.expand, cs = this.colStart, ce = this.colEnd;
-    if (a < ex) return 1 + 99 * smooth(0, 1, a / ex);
-    if (a < cs) return 100;
-    if (a < ce) return 100 * (1 - smooth(0, 1, (a - cs) / this.collapse)) + 0.18;
+    if (a < ex) return 1 + (PEAK - 1) * smooth(0, 1, a / ex);
+    if (a < cs) return PEAK;
+    if (a < ce) return PEAK * (1 - smooth(0, 1, (a - cs) / this.collapse)) + 0.18;
     return 0.18;
   }
 
@@ -173,7 +201,7 @@ export class StellarEvent {
     this.vapMax = Math.max(this.vapMax, this.radius * 0.97);
     const old = this.vapR;
     this.vapR += (this.vapMax - this.vapR) * (1 - Math.exp(-dt * 7));
-    this.dent.r = Math.max(this.vapR, 1e-3);
+    this.dent.r = Math.max(Math.min(this.vapR, b.radius * 0.6), 1e-3);
     this.dent.d = this.dent.r * 0.55;
     if (this.dry) this.dry.r = this.dent.r * 1.3;
     // What stands there sinks with the ground as it boils away (as in Globe Playground: it is not dropped into the hole).
@@ -296,20 +324,72 @@ export class StellarEvent {
     }
   }
 
+  /** Its middle in world coordinates. */
+  centreWorld() {
+    const b = this.body, sys = this.fx.game.sys, R = b.radius;
+    const th = this.s / R + sys.planarAngle(b), r = R + this.y;
+    return [b.x + r * Math.cos(th), b.y + r * Math.sin(th)];
+  }
+
+  /** A world swallowed whole boils away into the star. */
+  swallow(b) {
+    const g = this.fx.game, sys = g.sys;
+    const [X, Y] = this.centreWorld();
+    this.addWobble([Math.cos(Math.atan2(b.y - Y, b.x - X)), Math.sin(Math.atan2(b.y - Y, b.x - X))], 0.06, b.radius / this.radius);
+    if (b === this.body) {
+      // Its own world is gone: the star stays where it was, drifting on as it did.
+      this.anchor = {
+        id: `${b.id}-ghost`, name: b.name, kind: b.kind, x: b.x, y: b.y, vx: b.vx, vy: b.vy, radius: b.radius, gm: 0,
+        spin0: sys.planarAngle(b), spinRate: 0, tilt: 0, seed: b.seed, rev: 0, dents: [], relief: b.relief, craters: b.craters, color: b.color, alive: true,
+      };
+      this.body = this.anchor;
+      this.frags = [];
+      this.groundGlow = 0;
+      if (this.dry) { this.dry.fade = true; this.dry = null; }
+      this.ocean = null; this.pitSea = null; this.dent = null;
+    }
+    // A last burst of glowing rock vapour where it was.
+    const R = this.body.radius, ref = this.body;
+    const ph = Math.atan2(b.y - ref.y, b.x - ref.x) - sys.planarAngle(ref);
+    const s = ph * R, y = Math.hypot(b.x - ref.x, b.y - ref.y) - R;
+    const sz = b.radius;
+    for (let k = 0; k < 70; k++) {
+      const a = rnd(0, TAU), sp = sz * rnd(0.4, 1.6);
+      this.fx.em(k % 3 ? 'plasma' : 'fire', ref, s + Math.cos(a) * sz * 0.5, y + Math.sin(a) * sz * 0.5, Math.cos(a) * sp, Math.sin(a) * sp, rnd(1.2, 3), sz * 0.25, sz * rnd(0.8, 1.6), { drag: 0.5 });
+    }
+    // Models standing on it go with it; one floating on the core's own frame is set free.
+    for (const m of g.models) if (m.body === b && !m.space && m.meta.proc === 'core') frameToSpace(m, sys);
+    g.removeBody(b);
+    this.fx.toast(`☄️ ${b.name} boiled away inside the stellar core`);
+    sound.vaporize(this.fx.nearOf(X, Y, this.radius));
+  }
+
   step(dt) {
     if (this.done) return;
-    if (!this.fx.game.sys.bodies.includes(this.body)) { this.end(true); return; }
+    const sys = this.fx.game.sys;
+    if (this.anchor) {
+      // Where its world was, moving on as that world did.
+      const h = sys.t - this.lastT;
+      this.anchor.x += this.anchor.vx * h; this.anchor.y += this.anchor.vy * h;
+    } else if (!sys.bodies.includes(this.body)) { this.end(true); return; }
+    this.lastT = sys.t;
     this.age += dt;
     this.wob = this.wob.filter((w) => w.A * Math.exp(-(this.age - w.t0) * w.dm) > 0.003);
     this.radius = this.base * this.growth();
-    this.stepFragments(dt);
-    this.vaporize(dt);
-    this.burnTargets(dt);
+    if (!this.anchor) {
+      this.stepFragments(dt);
+      this.vaporize(dt);
+      this.burnTargets(dt);
+    }
+    if (this.age < this.colEnd) {
+      const [X, Y] = this.centreWorld();
+      stellarHeat(sys, X, Y, this.radius, dt, (b) => this.swallow(b));
+    }
     const a = this.age, cs = this.colStart, ce = this.colEnd;
-    this.groundGlow = smooth(0, 0.6, a) * (1 - smooth(cs, ce, a)) * (0.8 + 0.2 * Math.sin(a * 7));
+    this.groundGlow = this.anchor ? 0 : smooth(0, 0.6, a) * (1 - smooth(cs, ce, a)) * (0.8 + 0.2 * Math.sin(a * 7));
     if (a >= cs) {
       const p = clamp((a - cs) / this.collapse, 0, 1);
-      this.shockR = this.base * 100 * (0.12 + 1.65 * p);
+      this.shockR = this.base * PEAK * (0.12 + 1.65 * p);
       this.shock = 0.8 * (1 - p);
       const fa = a - ce;
       this.flashA = fa >= 0 && fa < 0.16 ? 0.72 * (1 - fa / 0.16) : 0;

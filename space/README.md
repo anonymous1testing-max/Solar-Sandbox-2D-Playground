@@ -117,6 +117,14 @@ churning plasma.
 - **Placing:** pick one, then tap the ground or the sea near a world's surface. A model is placed at
   its real size, for example a 4.8 m car, a 9 m house or a 60 m research ship. When the view is too
   wide to see it, the model is enlarged evenly instead.
+- **In space:** tap above a world's air (on an airless world, a little above its ground, or
+  anywhere near a gas giant or a star) and the model is put on a circular orbit around what pulls
+  hardest there; a toast says how long one turn takes. It then flies under the real gravity of
+  every body, like a world does, with its own fine steps. Drag it and let go to throw it: it
+  keeps a circular orbit plus your flick. Thrown up off a surface, a model that climbs above the air
+  is handed over to space with its true speed (the ground's spin included); one that comes back
+  down into the air is handed back to the ground physics and falls. Falling into a gas giant or a
+  star, it burns up and is crushed (or vaporized). Saves keep models in space.
 - **Physics:** a model falls and lands, tipping with the slope under its footprint. In the sea it
   floats or sinks by its density: houses, trees and ships float, while rocks and lighthouses go
   down. Cars, houses, capsules and other hollow things slowly fill with water and sink. Waves rock
@@ -139,8 +147,7 @@ churning plasma.
     far; with no air it flies in silent ballistic arcs. Rocks are thrown out and fall back.
   - From 42 GJ glowing cracks spread into the rock.
   - From 420 GJ there is also a fireball and a shock ring. Above 10 t of TNT the screen flashes.
-  - Sound: a low thud whose length grows with the energy. It is faint in a vacuum and dull under
-    water. *View → Impact sounds* turns it off.
+  - Sound: see *Sound* below. *View → Impact sounds* turns it off.
 - **Damage** (Globe Playground's model damage). Any impact over 1 t of TNT sends out a
   shockwave. Its overpressure follows Kinney and Graham, scaled for the world's air: there is none
   on airless worlds, and it is stronger in thick air. The shock is played six times faster than
@@ -164,15 +171,42 @@ churning plasma.
     through is gone, in a last puff of ash. A hot model glows dull red to yellow and has a halo.
 - **Stellar Core** (Globe Playground's critical star). Throw it at the ground faster than about
   0.6 × its size per second and it is destroyed and goes critical where it hit.
-  - Over 24 s it swells a hundredfold into a churning ball of plasma, with soft glowing shells and a
+  - Its size slider goes up to the Sun's own diameter (1.39 million km); other models stop at 200 km.
+  - It is drawn as a sphere of 81,920 triangles whose surface boils: the vertices heave with three
+    octaves of noise, and the plasma shows two scales of granulation (cells and the dark lanes
+    between them), dark spots and limb darkening.
+  - A core as big as a world cooks it, even before it goes critical. The world's crust cracks into
+    plates with glowing seams, then melts into a sea of magma that boils with convection cells,
+    from deep red to white-hot, with a red haze round it. On the ground the land glows and magma
+    bursts up. The heat rises in seconds and fades over about a minute once the star is gone.
+  - A world that ends up wholly inside the star boils away after a moment (faster the more the
+    star dwarfs it), in a burst of glowing vapour. If that was the star's own world, the star
+    carries on where the world was, drifting on as it did.
+  - Over 24 s it swells to 120 times its size into a churning ball of plasma, with soft glowing shells and a
     corona. It boils the ground away into a growing pit, or boils off the sea with steam at the rim.
     A glowing disc spreads on the ground, and 18 glowing fragments are flung out.
   - It holds for 5 s, then collapses over 14 s with a shock ring racing out. A white flash ends it.
+    Bigger cores take longer: each step is stretched by 1 + 0.085 log10(radius in m), so a 2 m
+    core keeps the times above and a Sun-sized one takes about 1.75 times as long.
   - Anything near is heated by its radiance and by pulsing plasma jets aimed at it. It chars and
     catches fire on Earth. Engulfed, it is drawn inward, stripped into a stream of plasma and
     burned away.
   - The star is a gas: whatever touches its skin dents it, and the dent rings out like a bubble.
     Close to it or inside it, the whole view glows orange.
+- **Sound.** Everything is synthesised live from noise and oscillators; nothing is recorded.
+  - An impact is layered as the real thing is: the sharp crack of the first shock, the thump of
+    the hit (a falling, slightly overdriven tone), a rumble of ground and air (lowpassed brown
+    noise, with a second rolling swell for big ones) and debris pattering back down (dozens of tiny
+    filtered clicks scattered over up to two seconds).
+  - A splash has the slap of the surface, the "plop" of the air pocket ringing at its Minnaert
+    pitch, the hiss of the spray, the wash of water falling back and droplets.
+  - Distance takes the highs out (a lowpass that closes the further and smaller it is on screen).
+    With air, big sounds echo off the land (a generated outdoor reverb). With no air you only feel
+    a muffled thud through the ground; under water everything is a dull knock.
+  - A stellar core going critical gives a deep whump that swells into a turbulent roar with plasma
+    crackle and a throbbing sub-bass, louder the bigger and closer it is; a core as big as a world
+    roars too. A world boiling away is a slow, rolling detonation with a fading hiss of vapour.
+  - A compressor keeps the loudest moments from clipping.
   - Resting, the core has a flickering corona and slowly turning prominence loops.
 - **Rainbow Rift** (Globe Playground's rift cube). The cube always turns. Throw it at the ground
   faster than 6 × its size per second (and √(8 g L)) and a rift opens.

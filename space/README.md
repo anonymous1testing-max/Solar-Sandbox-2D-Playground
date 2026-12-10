@@ -104,7 +104,7 @@ What happens to them:
 | 🌐 (left, mid-height) | World editor for the selected world or star: name and colour, upload a picture as its surface map, atmosphere pressure and glow colour, clouds, oceans, mountains and craters, rings, day length and axial tilt, flattening, star temperature |
 | Sliders (right, mid-height) | A drop-down list of the same edits, plus *Alter planet* and *Orbit helper* |
 | **Astronaut** | Land on any world, go back to the astronaut, switch engine |
-| **View** | 3D tilt, labels, orbit lines and impact sounds |
+| **View** | 3D tilt, labels, orbit lines, impact sounds and *Light mode*. Light mode draws at 1.25 pixels per point (instead of up to 2) and 30 frames a second: it leaves the phone memory and GPU to spare, for a screen recorder for example, and is kept for next time |
 | **Menu** | Three save slots, autosave, export and import of `.json` files, reset |
 
 ## 3D models
@@ -124,7 +124,10 @@ churning plasma.
   keeps a circular orbit plus your flick. Thrown up off a surface, a model that climbs above the air
   is handed over to space with its true speed (the ground's spin included); one that comes back
   down into the air is handed back to the ground physics and falls. Falling into a gas giant or a
-  star, it burns up and is crushed (or vaporized). Saves keep models in space.
+  star, it burns up and is crushed (or vaporized); a stellar core at least half the size of the
+  star or giant it touches is not: it goes critical right there. Each step in space is kept short
+  enough that even a very fast model can't skip through a world between two steps. Saves keep
+  models in space.
 - **Physics:** a model falls and lands, tipping with the slope under its footprint. In the sea it
   floats or sinks by its density: houses, trees and ships float, while rocks and lighthouses go
   down. Cars, houses, capsules and other hollow things slowly fill with water and sink. Waves rock
@@ -179,15 +182,34 @@ churning plasma.
     plates with glowing seams, then melts into a sea of magma that boils with convection cells,
     from deep red to white-hot, with a red haze round it. On the ground the land glows and magma
     bursts up. The heat rises in seconds and fades over about a minute once the star is gone.
+    The cracks, seams and magma vents are pinned to the ground itself (over scales from 8 m to
+    500 km that fade in as you zoom), so they slide with the land when you pan or zoom.
+  - Red-hot ground heats what is on it: models standing on it (or just above) cook from below,
+    char and, on Earth, catch fire; the astronaut's *Temp* reads the glowing ground and the air
+    over it (up to about 1,900 K).
   - A world that ends up wholly inside the star boils away after a moment (faster the more the
     star dwarfs it), in a burst of glowing vapour. If that was the star's own world, the star
-    carries on where the world was, drifting on as it did.
-  - Over 24 s it swells to 120 times its size into a churning ball of plasma, with soft glowing shells and a
-    corona. It boils the ground away into a growing pit, or boils off the sea with steam at the rim.
+    floats free where the world was and falls on under real gravity (leapfrog steps, with every
+    body where it was at that moment). A core that goes critical in space does the same.
+  - A star bigger than another star it touches eats it, slowly: the smaller star loses mass and
+    shrinks with it (radius ∝ mass^⅓, so the worlds round it loosen their orbits) while its
+    plasma streams off the side facing the core. Up to 8 % of its mass goes each second, faster
+    the deeper the overlap and the bigger the core; it is gone in a minute or two. A star as big
+    as the core or bigger is left alone.
+  - Over 24 s it swells to 150 times its size into a churning ball of plasma, with soft glowing shells and a
+    corona. It boils the ground away into a growing pit, or boils a hollow into the sea with steam at
+    the rim. Water can't stand in walls: the sea sags into a smooth bowl 1.5 times the boiled zone
+    across, about 0.8 of the star's radius deep, its surface heaving and churned to foam, with a low
+    swell of displaced water round it. Only where the bowl reaches the sea bed (shallow water) does
+    the bed lie dry. It looks the same at every zoom, and its glow lies on the water in the bowl.
     A glowing disc spreads on the ground, and 18 glowing fragments are flung out.
-  - It holds for 5 s, then collapses over 14 s with a shock ring racing out. A white flash ends it.
-    Bigger cores take longer: each step is stretched by 1 + 0.085 log10(radius in m), so a 2 m
-    core keeps the times above and a Sun-sized one takes about 1.75 times as long.
+  - It holds for 9 s, pulsing: it breathes in and out by 4 % (a fast rise, a slow fall, every
+    2.4 s), and each time it swells out it throws off its outer layers as a thin, ragged shell of
+    glowing gas, knotted and filamentary, that spreads out, thickens, reddens and fades. Then it
+    collapses over 14 s with a shock ring racing out. A white flash ends it.
+  - Bigger cores take longer. The swell is stretched by 1 + 0.5 log10(radius in m), the hold and
+    collapse by 1 + 0.2 log10(radius in m): a 2 m core keeps the times above, a world-sized one
+    swells for about 1¾ minutes and a Sun-sized one for over 2.
   - Anything near is heated by its radiance and by pulsing plasma jets aimed at it. It chars and
     catches fire on Earth. Engulfed, it is drawn inward, stripped into a stream of plasma and
     burned away.

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SolarSystem } from '../../src/physics/system.js';
 import { Model, spaceAlt, launchToSpace, frameToSpace, syncSpace, stepSpace, settleSpace, modelMax, CORE_MAX, MODEL_MAX, modelMeta } from '../../src/world/models.js';
-import { stellarHeat, StellarEvent } from '../../src/world/stellar.js';
+import { stellarHeat, stellarFeed, StellarEvent } from '../../src/world/stellar.js';
 import { ModelFx } from '../../src/world/damage.js';
 import { ImpactFx } from '../../src/world/impacts.js';
 
@@ -101,7 +101,71 @@ test('bigger stellar cores swell more slowly', () => {
   const big = new StellarEvent(game.modelFx, new Model('core', e, 1000, 0, 5e5));
   assert.ok(big.expand > small.expand * 1.3, `${big.expand} vs ${small.expand}`);
   assert.ok(big.colEnd > small.colEnd);
-  // A Sun-sized one takes well under twice as long: still a show, not a wait.
+  // A Sun-sized one swells for over two minutes.
   const sun = new StellarEvent(game.modelFx, new Model('core', e, 1000, 0, CORE_MAX / 2));
-  assert.ok(sun.expand / small.expand < 2);
+  assert.ok(sun.expand > 120 && sun.expand < 160, `${sun.expand}`);
+});
+
+function fxWorld() {
+  const sys = SolarSystem.real();
+  const toasts = [];
+  const game = { sys, models: [], impactFx: new ImpactFx(), explorer: { home: null }, camera: null, scene: { textures: { forget() {} }, selected: null }, follow: null, hier: null,
+    emit(t, d) { if (t === 'toast') toasts.push(d.text); },
+    removeBody(b) { sys.remove(b); } };
+  game.modelFx = new ModelFx(game);
+  return { sys, game, toasts };
+}
+
+test('a stellar core bigger than a star slowly eats it; a smaller one leaves it alone', () => {
+  const { sys, game, toasts } = fxWorld();
+  const sun = sys.get('sun');
+  const R0 = sun.radius, gm0 = sun.gm;
+  // Smaller than the Sun, touching it: nothing.
+  stellarFeed(game.modelFx, sun.x + R0 * 1.4, sun.y, R0 * 0.6, 1);
+  assert.equal(sun.radius, R0);
+  // Twice its size, overlapping: it loses mass and shrinks, a little at a time.
+  stellarFeed(game.modelFx, sun.x + R0 * 1.5, sun.y, R0 * 2, 1);
+  assert.ok(sun.gm < gm0 && sun.gm > gm0 * 0.7, 'slowly');
+  assert.ok(sun.radius < R0);
+  assert.ok(toasts.some((t) => /eating Sun/.test(t)));
+  let k = 0;
+  while (sys.bodies.includes(sun) && k++ < 2000) stellarFeed(game.modelFx, sun.x + R0 * 1.5, sun.y, R0 * 2, 0.1);
+  assert.ok(!sys.bodies.includes(sun), 'eaten in the end');
+  assert.ok(k * 0.1 > 15, `it took ${k * 0.1} s`);
+  assert.ok(toasts.some((t) => /Sun was eaten/.test(t)));
+});
+
+test('a stellar core at least half a star\'s size ignites when it touches it, a small one vaporises', () => {
+  const sys = SolarSystem.real();
+  const sun = sys.get('sun');
+  const big = new Model('core', sun, 0, 0, sun.radius * 1.2 / 2); // 1.2 R across: over half
+  const small = new Model('core', sun, 0, 0, sun.radius * 0.2 / 2);
+  launchToSpace(big, sun, sun.radius * 1.5, 0, -20000, 0);
+  launchToSpace(small, sun, -sun.radius * 1.5, 0, 20000, 0);
+  const ev = [];
+  for (let i = 0; i < 400 && ev.length < 2; i++) sys.advance(100, 4000, (h) => stepSpace([big, small], sys, h, ev));
+  const ign = ev.find((e) => e.ignite), burn = ev.find((e) => e.burned);
+  assert.ok(ign && ign.m === big && ign.ignite === sun && !big.dead);
+  assert.ok(burn && burn.m === small && small.dead);
+});
+
+test('a critical core born in space floats free under gravity, pulses and sheds shells', () => {
+  const { sys, game } = fxWorld();
+  const e = sys.get('earth');
+  const m = new Model('core', e, 0, 0, 1000);
+  const r0 = e.radius * 3, v = sys.circularVelocity(e, e.x + r0, e.y);
+  launchToSpace(m, e, r0, 0, v.vx - e.vx, v.vy - e.vy);
+  game.models.push(m);
+  game.modelFx.starImpact(m);
+  const st = game.modelFx.stars[0];
+  assert.ok(st.anchor, 'a free point');
+  const [X0, Y0] = st.centreWorld();
+  assert.ok(Math.abs(Math.hypot(X0 - e.x, Y0 - e.y) - r0) < 1, 'where the core was');
+  // It keeps orbiting the Earth (it falls under gravity, not in a straight line).
+  for (let i = 0; i < 200; i++) { sys.advance(30); st.step(0.05); }
+  const [X1, Y1] = st.centreWorld();
+  assert.ok(Math.abs(Math.hypot(X1 - e.x, Y1 - e.y) / r0 - 1) < 0.02, `still round the Earth: ${Math.hypot(X1 - e.x, Y1 - e.y) / r0}`);
+  let shed = 0;
+  while (!st.done) { st.step(0.05); shed = Math.max(shed, st.shells.length); }
+  assert.ok(shed > 0, 'shed its outer layers');
 });

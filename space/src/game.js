@@ -369,7 +369,10 @@ export class Game {
     this.hier = this.sys.hierarchy();
     if (inSpace) {
       settleSpace(this.models, this.sys, this.hier);
-      for (const e of spaceEv) this.emit('toast', { text: `${e.m.meta.name} ${e.burned.kind === 'star' ? 'vaporized in' : 'burned up and was crushed in'} ${e.burned.name}`, kind: 'warn' });
+      for (const e of spaceEv) {
+        if (e.ignite) { this.emit('toast', { text: `💥 The stellar core touched ${e.ignite.name}` }); this.modelFx.starImpact(e.m); continue; }
+        this.emit('toast', { text: `${e.m.meta.name} ${e.burned.kind === 'star' ? 'vaporized in' : 'burned up and was crushed in'} ${e.burned.name}`, kind: 'warn' });
+      }
       if (this.models.some((m) => m.dead)) { this.models = this.models.filter((m) => !m.dead); this.emit('models'); }
     }
     if (ex.home) {

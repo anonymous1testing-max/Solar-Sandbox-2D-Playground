@@ -370,6 +370,12 @@ export class UI {
     }
     const inside = airAlt < 0 && isFluidWorld(b) ? interiorAt(b, r) : null;
     if (inside) temp = inside.T;
+    // A world a star has made red-hot: the ground glows at up to ~1,900 K, and so does the air over it.
+    if (b.scorch > 0.02 && hasSolidSurface(b)) {
+      const above = Math.max(0, airAlt - (ex.groundAt ? ex.groundAt(ex.phiB) : 0));
+      const k = Math.pow(Math.min(1, b.scorch / 1.6), 0.8) * Math.exp(-above / (b.atmo ? 3000 : 300));
+      temp += (1900 - temp) * k;
+    }
     const wet = !ex.held && !ex.grounded && ex.water?.sub > 0;
     // Standing: how deep the water is right where his feet are.
     let standDepth = 0;
@@ -592,6 +598,11 @@ export class UI {
       toggle('Names and markers', () => g.scene.showLabels, (v) => { g.scene.showLabels = v; }, 'opt-labels'),
       toggle('Orbit lines', () => g.scene.showOrbits, (v) => { g.scene.showOrbits = v; }, 'opt-orbits'),
       toggle('Impact sounds', () => sound.on, (v) => { sound.on = v; if (v) sound.unlock(); }, 'opt-sound'),
+      toggle('Light mode (smoother screen recording)', () => !!g.lite, (v) => {
+        g.lite = v;
+        try { localStorage.setItem('solarspace.lite', v ? '1' : '0'); } catch { /* private mode */ }
+        window.dispatchEvent(new Event('resize'));
+      }, 'opt-lite'),
       h('h3', {}, 'Jump to'),
       h('div', { class: 'row-btns' },
         btn('Inner planets', null, () => { this.closeSheet(); g.followBody(g.sys.get('sun') || g.sys.bodies[0], false); g.zoomTarget = Math.min(g.camera.w, g.camera.h) / (3.4 * AU); }),

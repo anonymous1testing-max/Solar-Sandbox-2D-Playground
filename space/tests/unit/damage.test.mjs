@@ -113,7 +113,7 @@ test('heat: on Earth a hot model catches fire and burns away; on the Moon it onl
   assert.ok(r._th.T < T0);
 });
 
-test('the stellar core goes critical: swells 120×, holds, collapses, flashes, and ends at 43.65 s', () => {
+test('the stellar core goes critical: swells 150×, holds pulsing, collapses, flashes, and ends at 47.65 s', () => {
   const w = world();
   const core = w.put('core', 0);
   const house = w.put('house', 60);
@@ -123,15 +123,17 @@ test('the stellar core goes critical: swells 120×, holds, collapses, flashes, a
   const st = w.fx.stars[0];
   assert.ok(st && w.toasts.some((t) => /goes critical/.test(t)));
   const at = (T) => { while (st.age < T - 1e-9 && !st.done) w.run(Math.min(0.05, T - st.age), 0.05); return st.radius / (L * 0.5); };
-  assert.ok(Math.abs(at(12) - (1 + 119 * 0.5)) < 3, 'half way up at 12 s');
-  assert.ok(Math.abs(at(26) - 120) < 1e-6, 'a hundred and twenty times');
+  assert.ok(Math.abs(at(12) - (1 + 149 * 0.5)) < 3, 'half way up at 12 s');
+  assert.ok(Math.abs(at(27) / 150 - 1) < 0.045, 'a hundred and fifty times (breathing by a few per cent)');
+  for (let k = 0; k < 120; k++) w.run(0.05);
+  assert.ok(st.shells.length > 0, 'it throws off its outer layers as it pulses');
   assert.ok(house._th && house._th.T > 0.2, 'the house next to it heats up');
   const dent = w.e.dents[w.e.dents.length - 1];
-  assert.ok(dent.r > L * 0.5 * 100 * 0.9, 'the ground under it is boiled away');
+  assert.ok(dent.r > L * 0.5 * 100, 'the ground under it is boiled away');
   let flashed = false;
   while (!st.done) { w.run(0.05); if (st.flashA > 0) flashed = true; }
   assert.ok(flashed, 'a white flash at the end');
-  assert.ok(Math.abs(st.age - 43.65) < 0.1);
+  assert.ok(Math.abs(st.age - 47.65) < 0.1);
   assert.equal(w.fx.stars.length, 0);
   assert.ok(w.toasts.some((t) => /collapse complete/.test(t)));
 });
@@ -171,4 +173,13 @@ test('the rainbow rift pulls in small models, leaves big ones, rains fire, then 
   assert.ok(!w.game.models.includes(cube), 'the cube is gone in the blast');
   assert.ok(dmgOf(house).char > 0.3, 'the house is charred');
   assert.ok(w.fx.scorches.length === 1);
+});
+
+test('a model on red-hot ground cooks from below', () => {
+  const w = world();
+  const house = w.put('house', 0);
+  w.e.scorch = 1.4;
+  for (let k = 0; k < 200; k++) { w.e.scorch = 1.4; w.run(0.05); }
+  assert.ok(house._th && house._th.T > 0.3, `it heats up: ${house._th?.T}`);
+  assert.ok(house._th.skin > 0, 'and starts to char');
 });

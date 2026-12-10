@@ -307,18 +307,7 @@ export class Ocean {
     out.bed = h;
     out.wet = h < 0;
     out.film = 0;
-    // Boiled off by a star (Globe Playground's stellar core): dry inside, foaming at the rim.
-    if (this.dry && this.dry.length && out.wet) {
-      for (const z of this.dry) {
-        let dist = Math.abs(s0 - z.s) % this.circ;
-        if (dist > this.circ / 2) dist = this.circ - dist;
-        const rr = dist / Math.max(z.r, 1e-6), k = clamp(z.k, 0, 1);
-        if (rr > 1.6) continue;
-        const u = clamp((rr - 0.78) / 0.24, 0, 1), inside = (1 - u * u * (3 - 2 * u)) * k;
-        if (inside > 0) { out.eta += (h - out.eta) * inside; if (inside > 0.97) out.wet = false; }
-        out.foam = Math.max(out.foam, Math.exp(-(((rr - 0.98) / 0.14) ** 2)) * k);
-      }
-    }
+    if (this.dry && this.dry.length && out.wet) this.boiled(s0, h, t, out);
     // Swash on the beach: the bore runs up, then drains back.
     if (h >= 0 && c.run[n] > 0 && this.swell.length && calm > 0) {
       const sw = this.swell[0];
@@ -334,6 +323,33 @@ export class Ocean {
       }
     }
     return out;
+  }
+
+  /**
+   * Boiled off by a star (Globe Playground's stellar core). Water can't stand
+   * in walls: the sea sags into a smooth hollow under the star, as deep as
+   * the star boils it away (z.d; the whole depth if not given), wider than
+   * the star, its surface boiling and churned to foam, with a low swell of
+   * displaced water round the rim. Only where the hollow reaches the sea bed
+   * does the bed lie dry. Changes out.eta, out.wet and out.foam.
+   */
+  boiled(s0, h, t, out) {
+    for (const z of this.dry) {
+      let dist = Math.abs(s0 - z.s) % this.circ;
+      if (dist > this.circ / 2) dist = this.circ - dist;
+      const r = Math.max(z.r, 1e-6), rr = dist / r, k = clamp(z.k, 0, 1);
+      if (rr > 2.1 || !(k > 0)) continue;
+      const depth = Math.max(0, out.eta - h);
+      const D = Math.min(depth, z.d ?? Infinity) * k;
+      const W = 1.5; // the hollow is 1.5 star-radii (of z.r) across each way
+      const f = rr < W ? 0.5 * (1 + Math.cos((Math.PI * rr) / W)) : 0;
+      // Boiling: the surface heaves in churning bumps, fastest in the middle.
+      const boil = f > 0 ? (0.6 * Math.sin(s0 / (r * 0.11) + t * 3.1 + z.s) + 0.4 * Math.sin(s0 / (r * 0.047) - t * 5.3)) * 0.035 * D * f : 0;
+      const rim = 0.05 * D * Math.exp(-(((rr - 1.6) / 0.22) ** 2)); // displaced water heaped round it
+      out.eta += -D * f + boil + rim;
+      if (out.eta <= h + 0.05) { out.eta = h; out.wet = false; }
+      out.foam = Math.max(out.foam, k * Math.max(0.85 * f, Math.exp(-(((rr - 1.45) / 0.18) ** 2))));
+    }
   }
 
   /** Sea level at a point s (inverting the Gerstner shift once). */

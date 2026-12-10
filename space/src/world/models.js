@@ -151,7 +151,7 @@ export function stepSpace(models, sys, h, events = null) {
   const bs = sys.bodies;
   for (const m of models) {
     const q = m.space;
-    if (!q || m.held || m.frozen || m.dead) continue;
+    if (!q || m.held || m.frozen || m.dead || m.igniting) continue;
     if (!bs.includes(q.ref)) {
       // Its body is gone: carry on from where that body was.
       const near = bs.reduce((a, b) => (Math.hypot(b.x - q.ref.x, b.y - q.ref.y) < Math.hypot(a.x - q.ref.x, a.y - q.ref.y) ? b : a), bs[0]);
@@ -160,27 +160,37 @@ export function stepSpace(models, sys, h, events = null) {
       q.ref = near; m.body = near;
     }
     let left = h, guard = 0;
-    while (left > 0 && guard++ < 400) {
+    while (left > 0 && guard++ < 1500) {
       const ref = q.ref;
       const X = ref.x + q.x, Y = ref.y + q.y;
-      let ax = 0, ay = 0, dyn = Infinity, down = null;
+      let ax = 0, ay = 0, dyn = Infinity, down = null, tGap = Infinity;
+      const VXa = ref.vx + q.vx, VYa = ref.vy + q.vy;
       for (const b of bs) {
         const dx = b.x - X, dy = b.y - Y;
         const r2 = dx * dx + dy * dy, r = Math.sqrt(r2);
+        // Fast through space: never step past a body (time to its surface, at the closing speed).
+        const vr = Math.hypot(VXa - b.vx, VYa - b.vy);
+        if (vr > 0) tGap = Math.min(tGap, Math.max(r - b.radius, m.size * 0.5 + 1) / vr);
         ax += (b.gm * dx) / (r2 * r); ay += (b.gm * dy) / (r2 * r);
         const d = (r2 * r) / b.gm;
         if (d < dyn) dyn = d;
-        if (!down && r - b.radius < (hasGround(b) ? spaceAlt(b, m.size) * 0.85 : 0)) down = b;
+        const reach = hasGround(b) ? spaceAlt(b, m.size) * 0.85 : m.meta.proc === 'core' && m.size / 2 >= 0.5 * b.radius ? m.size / 2 : 0;
+        if (!down && r - b.radius < reach) down = b;
       }
       if (down) {
         const VX = ref.vx + q.vx, VY = ref.vy + q.vy;
         if (hasGround(down)) spaceToFrame(m, sys, down, X, Y, VX, VY);
-        else { m.dead = true; if (events) events.push({ m, burned: down }); }
+        else if (m.meta.proc === 'core' && m.size / 2 >= 0.5 * down.radius) {
+          // A stellar core at least half the size of the star (or giant) it meets
+          // is not swallowed: the meeting sets it off, and it goes critical there.
+          m.igniting = true;
+          if (events) events.push({ m, ignite: down });
+        } else { m.dead = true; if (events) events.push({ m, burned: down }); }
         break;
       }
       // Relative to its body, which itself is pulled by everything else.
       ax -= ref.ax || 0; ay -= ref.ay || 0;
-      const hs = Math.min(left, 0.02 * Math.sqrt(dyn));
+      const hs = Math.min(left, 0.02 * Math.sqrt(dyn), 0.4 * tGap);
       q.vx += ax * hs; q.vy += ay * hs;
       q.x += q.vx * hs; q.y += q.vy * hs;
       left -= hs;

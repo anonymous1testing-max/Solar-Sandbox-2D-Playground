@@ -84,15 +84,25 @@ export function waterFrame(scene, sys, prof) {
       const start = Math.max(0, i - 1);
       while (i <= nG && hs[i] < 0) i++;
       const end = Math.min(nG, i);
-      const run = { sx: [], sy: [], bx: [], by: [], foam: [], eta: [], bed: [], s: [] };
+      let run = null;
+      const dry = ocean?.dry?.length ? ocean : null, o = {};
       for (let k = start; k <= end; k++) {
         const th = a0 + ((a1 - a0) * k) / nG;
-        cam.toScreen(b, R * Math.cos(th), R * Math.sin(th), P);
+        // A hollow boiled into the sea by a star shows from up here too.
+        let eta = 0, foam = 0;
+        if (dry && hs[k] < 0) {
+          const s0 = wrapS((th - spin) * R, dry.circ);
+          o.eta = 0; o.wet = true; o.foam = 0;
+          dry.boiled(s0, hs[k], t, o);
+          if (!o.wet) { run = null; continue; }
+          eta = o.eta; foam = o.foam;
+        }
+        if (!run) { run = { sx: [], sy: [], bx: [], by: [], foam: [], eta: [], bed: [], s: [] }; W.runs.push(run); }
+        cam.toScreen(b, (R + eta) * Math.cos(th), (R + eta) * Math.sin(th), P);
         run.sx.push(P[0]); run.sy.push(P[1]);
         run.bx.push(prof.pts[k * 2]); run.by.push(prof.pts[k * 2 + 1]);
-        run.foam.push(0); run.eta.push(0); run.bed.push(Math.min(hs[k], 0)); run.s.push(0);
+        run.foam.push(foam); run.eta.push(eta); run.bed.push(Math.min(hs[k], 0)); run.s.push(0);
       }
-      W.runs.push(run);
     }
   }
   if (!W.runs.length) return null;

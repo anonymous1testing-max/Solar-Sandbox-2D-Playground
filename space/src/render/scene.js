@@ -948,10 +948,26 @@ function heatRgb(t) {
  * The ground of a world a star is cooking, seen close up: the crust glows
  * along its cracks, then melts into boiling magma that spits blobs up.
  */
+// Hash and smooth 1D value noise, anchored to the ground (metres along it).
+const h1 = (i) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+function vn1(x) {
+  const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f);
+  return (h1(i) * (1 - u) + h1(i + 1) * u) * 2 - 1;
+}
+
+/**
+ * The ground of a world cooking under a star (T = its scorch, 0…1.6+): a
+ * molten glow under the surface, a cracked, glowing crust that melts into
+ * boiling magma, and blobs of it bursting up. Every pattern is pinned to the
+ * ground itself (metres along the surface), over many scales that fade in as
+ * you zoom in, so nothing slides with the camera.
+ */
 function drawMolten(ctx, prof, T, fill) {
-  const { n, pts, path, s } = prof;
+  const { n, pts, path, s, a0, a1, spin, b } = prof;
+  const R = b.radius;
   const t = performance.now() / 1000;
   const seed = (s.seed % 1000) * 0.37;
+  const arc = ((a1 - a0) * R) / n; // metres per segment
   ctx.save();
   ctx.globalAlpha = fill;
   ctx.globalCompositeOperation = 'lighter';
@@ -970,13 +986,25 @@ function drawMolten(ctx, prof, T, fill) {
   ctx.fillStyle = g;
   ctx.fill(path);
   ctx.restore();
+  // Scales from 8 m to ~500 km, each weighted by how well this zoom shows it.
+  const oct = [];
+  for (let k = 0, lam = 8; k < 9; k++, lam *= 4) {
+    const w = clamp((lam / arc - 3) / 9, 0, 1);
+    if (w > 0) oct.push({ lam, w, k });
+  }
+  const wsum = oct.reduce((a, o) => a + o.w, 0) || 1;
   // The surface itself: cracked, glowing crust, boiling where it has melted.
   ctx.lineCap = 'round';
   for (let i = 0; i < n; i++) {
-    const u = i / n;
-    const w = Math.sin(u * 37 + seed + t * 0.7) * 0.5 + Math.sin(u * 91 - t * 1.9 + seed * 2) * 0.3 + Math.sin(u * 211 + t * 3.1) * 0.2;
-    const crack = Math.max(0, 1 - Math.abs(Math.sin(u * 53 + seed)) * 6);
-    const tt = Math.max(crack * Math.min(1, T * 2.5), (T - 0.4) * (0.75 + 0.45 * w)) * (0.7 + 0.5 * T);
+    const xm = (a0 + ((a1 - a0) * (i + 0.5)) / n - spin) * R; // metres along the ground
+    let w = 0, crack = 0;
+    for (const o of oct) {
+      const q = xm / o.lam;
+      w += o.w * vn1(q + seed + t * (o.k % 2 ? 0.35 : -0.28));
+      crack = Math.max(crack, o.w * Math.max(0, 1 - Math.abs(vn1(q * 1.7 + seed * 3 + o.k * 7.1)) * 7));
+    }
+    w /= wsum;
+    const tt = Math.max(crack * Math.min(1, T * 2.5), (T - 0.4) * (0.75 + 0.55 * w)) * (0.7 + 0.5 * T);
     if (tt < 0.05) continue;
     const col = heatRgb(tt);
     ctx.strokeStyle = `rgba(${col.map(Math.round).join(',')},${Math.min(1, 0.35 + tt * 0.5)})`;
@@ -986,24 +1014,36 @@ function drawMolten(ctx, prof, T, fill) {
     ctx.lineTo(pts[i * 2 + 2], pts[i * 2 + 3]);
     ctx.stroke();
   }
-  // Boiling: blobs of magma burst up from the surface and fall back.
+  // Boiling: blobs of magma burst up from fixed vents in the ground and fall back.
   if (T > 0.9) {
     const k = Math.min(1, (T - 0.9) / 0.6);
-    for (let j = 0; j < 26; j++) {
-      const ph = (t * (0.6 + (j % 5) * 0.13) + j * 0.618) % 1;
-      const i = Math.floor((((j * 0.754877 + Math.floor(t * 0.6 + j * 0.618) * 0.31) % 1) + 1) % 1 * n);
-      const ax = pts[i * 2], ay = pts[i * 2 + 1];
-      const bx = pts[Math.min(n, i + 1) * 2], by = pts[Math.min(n, i + 1) * 2 + 1];
-      let ux = by - ay, uy = -(bx - ax);
-      const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
-      if (ux * nx + uy * ny > 0) { ux = -ux; uy = -uy; } // outward, away from the ground
-      const hgt = 4 * ph * (1 - ph) * (20 + 45 * k) * (0.5 + (j % 3) * 0.3);
-      const r = (2 + (j % 4)) * (1 - ph * 0.6) * (0.8 + k);
-      const col = heatRgb(1.1 + 0.6 * (1 - ph));
-      ctx.fillStyle = `rgba(${col.map(Math.round).join(',')},${0.85 * k})`;
-      ctx.beginPath();
-      ctx.arc(ax + ux * hgt, ay + uy * hgt, r, 0, TAU);
-      ctx.fill();
+    const span = (a1 - a0) * R;
+    const lv = Math.log2(span / 22), l0 = Math.floor(lv), fr = lv - l0;
+    for (const [lvl, alpha] of [[l0, 1 - fr], [l0 + 1, fr]]) {
+      if (alpha < 0.02) continue;
+      const cell = Math.pow(2, lvl);
+      const xs = (a0 - spin) * R, xe = (a1 - spin) * R;
+      for (let j = Math.floor(xs / cell); j <= Math.ceil(xe / cell); j++) {
+        const hj = h1(j * 1.31 + lvl * 17.7 + seed);
+        if (hj > 0.75) continue; // not every spot has a vent
+        const xm = (j + h1(j * 3.7 + lvl)) * cell;
+        const ph = (t * (0.5 + hj * 0.7) + hj * 9.3) % 1;
+        const fi = ((xm / R + spin - a0) / (a1 - a0)) * n;
+        const i = Math.floor(fi);
+        if (i < 0 || i >= n) continue;
+        const f = fi - i;
+        const ax = pts[i * 2] + (pts[i * 2 + 2] - pts[i * 2]) * f, ay = pts[i * 2 + 1] + (pts[i * 2 + 3] - pts[i * 2 + 1]) * f;
+        let ux = pts[i * 2 + 3] - pts[i * 2 + 1], uy = -(pts[i * 2 + 2] - pts[i * 2]);
+        const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
+        if (ux * nx + uy * ny > 0) { ux = -ux; uy = -uy; } // outward, away from the ground
+        const hgt = 4 * ph * (1 - ph) * (20 + 45 * k) * (0.5 + hj * 0.8);
+        const r = (2 + hj * 4) * (1 - ph * 0.6) * (0.8 + k);
+        const col = heatRgb(1.1 + 0.6 * (1 - ph));
+        ctx.fillStyle = `rgba(${col.map(Math.round).join(',')},${0.85 * k * alpha})`;
+        ctx.beginPath();
+        ctx.arc(ax + ux * hgt, ay + uy * hgt, r, 0, TAU);
+        ctx.fill();
+      }
     }
   }
   ctx.restore();

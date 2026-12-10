@@ -5,12 +5,16 @@
 // Throw the core hard at the ground (faster than about 0.6 × its size per
 // second) and it is destroyed and goes critical where it hit:
 //
-//   0–24 s   it swells a hundredfold into a churning ball of plasma, boiling
+//   0–24 s   it swells 150-fold into a churning ball of plasma, boiling
 //            the ground (or the sea) away under it and throwing out glowing
 //            fragments,
-//   24–29 s  it holds, then
-//   29–43 s  it collapses, with a shock ring racing out, and
-//   43 s     a white flash; then it is over.
+//   24–33 s  it holds, pulsing and shedding its outer layers as glowing
+//            shells, then
+//   33–47 s  it collapses, with a shock ring racing out, and
+//   47 s     a white flash; then it is over.
+// (Bigger cores take longer: a Sun-sized one swells for over two minutes.)
+// A core born in space, or whose world has boiled away, drifts on under
+// gravity. One bigger than a star it touches slowly eats that star.
 //
 // Anything near it heats up (radiant heat ahead of the front, pulsing plasma
 // jets at it, and being engulfed), chars and catches fire (on Earth), and is
@@ -26,7 +30,7 @@ import { sound } from '../core/sound.js';
 
 const WOB_N = 6;
 /** How many times its own size a critical core swells to. */
-export const PEAK = 120;
+export const PEAK = 150;
 
 /**
  * A star of radius r centred at (X, Y) cooks the worlds round it: a world the
@@ -47,6 +51,71 @@ export function stellarHeat(sys, X, Y, r, dt, swallow, skip = null) {
     } else if (b._vapT) b._vapT = Math.max(0, b._vapT - dt);
   }
 }
+
+/**
+ * A star of radius r at (X, Y) touching a smaller star eats it, slowly: the
+ * smaller star loses mass (and shrinks with it) as a stream of its plasma
+ * pours into the bigger one. It is gone once almost nothing is left.
+ * A star as big or bigger is left alone.
+ */
+export function stellarFeed(fx, X, Y, r, dt) {
+  const g = fx.game, sys = g.sys;
+  for (const b of [...sys.bodies]) {
+    if (b.kind !== 'star' || !(r > b.radius)) continue;
+    const d = Math.hypot(b.x - X, b.y - Y);
+    if (d >= r + b.radius) continue;
+    if (!b._r0) { b._r0 = b.radius; b._gm0 = b.gm; fx.toast(`🌟 The stellar core is eating ${b.name}`); }
+    const over = clamp((r + b.radius - d) / (2 * b.radius), 0, 1);
+    const rate = 0.02 * (0.3 + over) * Math.min(3, r / b.radius); // of its mass, per second (a minute or more to eat it)
+    const keep = Math.exp(-rate * dt);
+    b.gm *= keep;
+    b.radius *= Math.cbrt(keep);
+    // Its plasma streams off the side facing the core, swirling in.
+    const th = Math.atan2(Y - b.y, X - b.x), R = b.radius;
+    const n = cnt(dt * 60 * (0.4 + over), 24);
+    for (let k = 0; k < n; k++) {
+      const a = th + rnd(-0.5, 0.5), sp = R * rnd(0.25, 0.8);
+      const s0 = (a - sys.planarAngle(b)) * R;
+      fx.em(Math.random() < 0.65 ? 'plasma' : 'fire', b, s0, R * rnd(0, 0.05), (th - a) * sp * 0.8 + sp * rnd(-0.3, 0.3), sp, rnd(1.5, 3.5), R * rnd(0.03, 0.07), R * rnd(0.15, 0.35), { drag: 0.15 });
+    }
+    if (b.radius < b._r0 * 0.12 || (d + b.radius < r && b.radius < b._r0 * 0.35)) {
+      const name = b.name;
+      g.removeBody(b);
+      fx.toast(`🌟 ${name} was eaten by the stellar core`);
+      sound.vaporize(fx.nearOf(X, Y, r));
+    }
+  }
+}
+
+/** Move a free-floating star (its world gone, or born in space) for h seconds under everything's gravity. */
+export function driftAnchor(a, sys, h) {
+  // The bodies have already moved on to the end of these h seconds: pull toward
+  // where each one was at that moment (back along its path), not where it will be.
+  const acc = (back) => {
+    let ax = 0, ay = 0, dyn = Infinity;
+    for (const b of sys.bodies) {
+      if (!(b.gm > 0)) continue;
+      const dx = b.x - b.vx * back - a.x, dy = b.y - b.vy * back - a.y;
+      // Inside a body the pull falls off toward its middle (as in a uniform ball).
+      const r = Math.max(Math.hypot(dx, dy), b.radius), r3 = r * r * r;
+      ax += (b.gm * dx) / r3; ay += (b.gm * dy) / r3;
+      dyn = Math.min(dyn, r3 / b.gm);
+    }
+    return [ax, ay, dyn];
+  };
+  let left = h, guard = 0;
+  while (left > 0 && guard++ < 400) {
+    // Leapfrog: half a drift, a kick with everything where it is at the middle, half a drift.
+    const hs = Math.min(left, 0.03 * Math.sqrt(acc(left)[2]));
+    a.x += (a.vx * hs) / 2; a.y += (a.vy * hs) / 2;
+    const [ax, ay] = acc(left - hs / 2);
+    a.vx += ax * hs; a.vy += ay * hs;
+    a.x += (a.vx * hs) / 2; a.y += (a.vy * hs) / 2;
+    left -= hs;
+  }
+  if (left > 0) { a.x += a.vx * left; a.y += a.vy * left; }
+}
+
 const rnd = (a, b) => a + Math.random() * (b - a);
 const cnt = (x, budget) => Math.max(0, Math.min(budget, Math.floor(x) + (Math.random() < x % 1 ? 1 : 0)));
 const wrapS = (s, C) => ((s % C) + C) % C;
@@ -60,10 +129,16 @@ export class StellarEvent {
     this.s = m.s;
     this.y = m.y + this.base; // its middle
     this.age = 0;
-    // Bigger cores swell a little more slowly (a Sun-sized one takes about 1.75× as long).
-    this.slow = 1 + 0.085 * Math.log10(Math.max(1, this.base));
-    this.expand = 24 * this.slow; this.hold = 5 * this.slow; this.collapse = 14 * this.slow; this.boom = 0.65;
-    this.anchor = null; // once its world has boiled away: where that world was
+    // Bigger cores swell much more slowly (a 2 m one in 24 s, a world-sized one in
+    // about 1¼ minutes, a Sun-sized one in over 2); they hold and collapse a little slower.
+    const lg = Math.log10(Math.max(1, this.base));
+    this.slow = 1 + 0.5 * lg;
+    const sh = 1 + 0.2 * lg;
+    this.expand = 24 * this.slow; this.hold = 9 * sh; this.collapse = 14 * sh; this.boom = 0.65;
+    // Pulsing while it holds: it breathes and throws off its outer layers.
+    this.period = 2.4 * Math.sqrt(sh);
+    this.shells = []; this.pulseK = 0; this.lastPh = 0;
+    this.anchor = null; // once its world has boiled away (or born in space): a free point
     this.lastT = fx.game.sys.t;
     this.wob = [];
     this.frags = [];
@@ -73,6 +148,13 @@ export class StellarEvent {
     this.flashA = 0;
     this.shock = 0; this.shockR = 0;
     this.groundGlow = 0;
+    if (m.space) {
+      // Gone critical out in space: it floats free on the path it had.
+      const q = m.space, ref = q.ref;
+      this.freeAt(ref.x + q.x, ref.y + q.y, ref.vx + q.vx, ref.vy + q.vy, m.meta.name);
+      this.ocean = null;
+      return;
+    }
     // Over open water it boils the sea off instead of digging into the ground.
     const oc = oceanOf(surfaceOf(this.body));
     const sea = oc ? oc.etaAt(wrapS(this.s, this.C), fx.game.sys.t) : null;
@@ -88,12 +170,54 @@ export class StellarEvent {
   get colStart() { return this.expand + this.hold; }
   get colEnd() { return this.colStart + this.collapse; }
 
+  /** Become a free point in space at (X, Y) moving at (vx, vy): no ground under it any more. */
+  freeAt(X, Y, vx, vy, name) {
+    this.anchor = {
+      // (Its middle sits on this point's "ground", one radius east: the drawing frames stay well-formed.)
+      id: 'core-ghost', name, kind: 'ghost', x: X - this.base, y: Y, vx, vy, radius: this.base, gm: 0,
+      spin0: 0, spinRate: 0, tilt: 0, seed: 1, rev: 0, dents: [], relief: 0, craters: 0, color: '#ff8a40', alive: true,
+    };
+    this.body = this.anchor;
+    this.C = TAU * this.base;
+    this.s = 0; this.y = 0;
+    this.frags = [];
+  }
+
+  /** How strongly it is pulsing (0…1): from late in the swell, through the hold, dying out as it collapses. */
+  pulseEnv() {
+    const a = this.age, ex = this.expand, cs = this.colStart;
+    return smooth(ex * 0.8, ex, a) * (1 - smooth(cs, cs + this.collapse * 0.35, a));
+  }
+
   growth() {
     const a = this.age, ex = this.expand, cs = this.colStart, ce = this.colEnd;
-    if (a < ex) return 1 + (PEAK - 1) * smooth(0, 1, a / ex);
-    if (a < cs) return PEAK;
-    if (a < ce) return PEAK * (1 - smooth(0, 1, (a - cs) / this.collapse)) + 0.18;
-    return 0.18;
+    let k;
+    if (a < ex) k = 1 + (PEAK - 1) * smooth(0, 1, a / ex);
+    else if (a < cs) k = PEAK;
+    else if (a < ce) k = PEAK * (1 - smooth(0, 1, (a - cs) / this.collapse)) + 0.18;
+    else return 0.18;
+    // It breathes: in and out by a few per cent, a little lopsided (a fast rise, a slow fall).
+    const ph = ((a - ex * 0.8) / this.period) % 1;
+    const breath = Math.sin(TAU * ph + 0.6 * Math.sin(TAU * ph));
+    return k * (1 + 0.04 * this.pulseEnv() * breath);
+  }
+
+  /** Each time it swells out, it throws off a shell of its outer layers. */
+  stepShells(dt) {
+    const a = this.age, env = this.pulseEnv();
+    const ph = ((a - this.expand * 0.8) / this.period) % 1;
+    if (env > 0.25 && this.lastPh < 0.22 && ph >= 0.22 && this.shells.length < 8) {
+      this.shells.push({ t0: a, r0: this.radius * 1.01, v: this.radius * (0.22 + 0.1 * Math.random()) / Math.sqrt(this.period / 2.4), life: 6 * Math.sqrt(this.period / 2.4), seed: Math.random() * 1000, k: env });
+      this.addWobble([Math.cos(Math.random() * TAU), Math.sin(Math.random() * TAU)], 0.03 * env, 0.6);
+    }
+    this.lastPh = ph;
+    this.pulseK = env * Math.max(0, Math.sin(TAU * ph));
+    for (const sh of this.shells) {
+      const t = a - sh.t0;
+      sh.r = sh.r0 + sh.v * t * (1 - 0.12 * t / sh.life); // slowed a little as it spreads
+      sh.a = sh.k * Math.pow(Math.max(0, 1 - t / sh.life), 1.4) * smooth(0, 0.4, t);
+    }
+    this.shells = this.shells.filter((sh) => a - sh.t0 < sh.life);
   }
 
   // ---- the gas rings like a bubble where it is hit --------------------
@@ -177,6 +301,7 @@ export class StellarEvent {
     if (this.ocean) {
       // The sea inside the star boils away (and comes back afterwards).
       this.dry.r = Math.max(this.radius * 1.4, this.base);
+      this.dry.d = this.radius * 0.8; // it boils a hollow about as deep as it is big
       this.dry.k = Math.min(1, this.dry.k + dt * 3);
       const n = cnt(dt * 40 * smooth(0, 2, this.age) * (1 - smooth(this.colStart, this.colEnd, this.age)), 30);
       for (let i = 0; i < n; i++) {
@@ -368,14 +493,15 @@ export class StellarEvent {
     if (this.done) return;
     const sys = this.fx.game.sys;
     if (this.anchor) {
-      // Where its world was, moving on as that world did.
+      // A free point (its world gone, or born in space): it falls on under everything's gravity.
       const h = sys.t - this.lastT;
-      this.anchor.x += this.anchor.vx * h; this.anchor.y += this.anchor.vy * h;
+      if (h > 0) driftAnchor(this.anchor, sys, h);
     } else if (!sys.bodies.includes(this.body)) { this.end(true); return; }
     this.lastT = sys.t;
     this.age += dt;
     this.wob = this.wob.filter((w) => w.A * Math.exp(-(this.age - w.t0) * w.dm) > 0.003);
     this.radius = this.base * this.growth();
+    this.stepShells(dt);
     if (!this.anchor) {
       this.stepFragments(dt);
       this.vaporize(dt);
@@ -384,6 +510,7 @@ export class StellarEvent {
     if (this.age < this.colEnd) {
       const [X, Y] = this.centreWorld();
       stellarHeat(sys, X, Y, this.radius, dt, (b) => this.swallow(b));
+      stellarFeed(this.fx, X, Y, this.radius, dt);
     }
     const a = this.age, cs = this.colStart, ce = this.colEnd;
     this.groundGlow = this.anchor ? 0 : smooth(0, 0.6, a) * (1 - smooth(cs, ce, a)) * (0.8 + 0.2 * Math.sin(a * 7));

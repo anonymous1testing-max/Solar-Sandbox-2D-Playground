@@ -23,9 +23,9 @@ await mkdir(shots, { recursive: true });
 
 const browser = await playwright.chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 let failed = 0, passed = 0;
-async function test(name, fn, viewport = { width: 384, height: 832 }) {
+async function test(name, fn, viewport = { width: 384, height: 832 }, dsf = 1) {
   if (process.env.ONLY && !name.includes(process.env.ONLY)) return;
-  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1, hasTouch: true, isMobile: true });
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: dsf, hasTouch: true, isMobile: true });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -1215,13 +1215,61 @@ await test('a stellar core as big as a world heats it red-hot, and boils it away
   await page.screenshot({ path: path.join(shots, 'b9b-core-heats-world.png') });
   await ev(page, () => { const g = window.__space.game; g.modelFx.starImpact(g.models.find((q) => q.meta.proc === 'core')); });
   const slow = await ev(page, () => window.__space.game.modelFx.stars[0].expand);
-  assert(slow > 30, `a big core swells slower: ${slow} s`);
-  await ev(page, () => { const g = window.__space.game; for (let i = 0; i < 140; i++) g.modelFx.step(0.05); });
+  assert(slow > 90, `a big core swells much slower: ${slow} s`);
+  await ev(page, () => { const g = window.__space.game; for (let i = 0; i < 220; i++) g.modelFx.step(0.05); });
   await wait(page, 600);
   const st = await ev(page, () => { const g = window.__space.game, st = g.modelFx.stars[0]; return { earth: !!g.sys.get('earth'), anchor: !!st?.anchor, toast: (window.__toasts || []).some((t) => /Earth boiled away/.test(t)) }; });
   await page.screenshot({ path: path.join(shots, 'b9c-world-boiled-away.png') });
   assert(!st.earth && st.anchor && st.toast, `the Earth boiled away inside it: ${JSON.stringify(st)}`);
 });
+
+await test('a stellar core over half the Sun\'s size ignites when it touches it, and eats it once bigger', async (page) => {
+  await ev(page, () => { const g = window.__space.game; window.__toasts = []; g.on((t, d) => { if (t === 'toast') window.__toasts.push(d.text); }); });
+  await ev(page, () => { const g = window.__space.game, S = g.sys.get('sun'); g.followBody(S, false); g.camera.scale = Math.min(g.camera.w, g.camera.h) / (14 * S.radius); g.zoomTarget = null; g.select(null); });
+  await wait(page, 600);
+  const r = await ev(page, () => {
+    const g = window.__space.game, S = g.sys.get('sun');
+    const [sx, sy] = g.camera.toScreen(S, 0, 0);
+    const m = g.addModel('core', sx + 3.2 * S.radius * g.camera.scale, sy);
+    if (typeof m === 'string') return m;
+    m.scale = (1.2 * S.radius) / m.meta.size; // 1.2 Suns across: 0.6 of its radius
+    m.space.vx = 0; m.space.vy = 0; // let it fall straight in
+    return { space: !!m.space };
+  });
+  assert(r.space, JSON.stringify(r));
+  await ev(page, () => { window.__space.game.warpIndex = 3; });
+  let lit = false;
+  for (let i = 0; i < 40 && !lit; i++) { await wait(page, 250); lit = await ev(page, () => window.__space.game.modelFx.stars.length > 0); }
+  await ev(page, () => { window.__space.game.warpIndex = 0; });
+  assert(lit, 'it went critical on touching the Sun (not burned up)');
+  assert(await ev(page, () => window.__toasts.some((t) => /touched Sun/.test(t)) && !window.__toasts.some((t) => /vaporized in Sun/.test(t))), 'told so');
+  // While smaller than the Sun it leaves it alone; once bigger it eats it, slowly.
+  const R0 = await ev(page, () => window.__space.game.sys.get('sun').radius);
+  await ev(page, () => { const g = window.__space.game; for (let i = 0; i < 400; i++) g.modelFx.step(0.05); });
+  await wait(page, 400);
+  await page.screenshot({ path: path.join(shots, 'b9d-core-eats-sun.png') });
+  const mid = await ev(page, () => { const S = window.__space.game.sys.get('sun'); return S ? S.radius : 0; });
+  assert(mid > 0 && mid < R0 * 0.99, `the Sun is being eaten: ${mid / R0}`);
+  await ev(page, () => { const g = window.__space.game; for (let i = 0; i < 4000 && g.sys.get('sun'); i++) g.modelFx.step(0.05); });
+  assert(await ev(page, () => !window.__space.game.sys.get('sun') && window.__toasts.some((t) => /Sun was eaten/.test(t))), 'the Sun is gone');
+});
+
+await test('View → Light mode: fewer pixels and 30 frames a second, kept for next time', async (page) => {
+  const px = () => ev(page, () => document.getElementById('overlay').width);
+  const w0 = await px();
+  await page.click('#nav-view');
+  await wait(page, 400);
+  await page.click('label:has(#opt-lite)');
+  await wait(page, 400);
+  const w1 = await px();
+  assert(w1 < w0, `fewer pixels: ${w0} → ${w1}`);
+  const fps = await ev(page, () => new Promise((res) => { const g = window.__space.game, fr = g.frame; let n = 0; g.frame = function (dt) { n++; return fr.call(this, dt); }; setTimeout(() => { g.frame = fr; res(n); }, 1000); }));
+  assert(await ev(page, () => window.__space.game.lite && localStorage.getItem('solarspace.lite') === '1'), 'remembered');
+  await page.click('label:has(#opt-lite)');
+  await wait(page, 300);
+  assert(await px() === w0, 'back to full detail');
+  assert(fps > 0 && fps <= 40, `about 30 frames a second: ${fps}`);
+}, { width: 384, height: 832 }, 3);
 
 await browser.close();
 console.log(`\n${passed} passed, ${failed} failed`);

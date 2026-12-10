@@ -203,3 +203,27 @@ test('a thrown boulder lands with a small bounce and slides to a stop', () => {
   assert.ok(landed && maxUp < 3, `a little bounce (${maxUp.toFixed(2)} m/s)`);
   assert.ok(rock.grounded && Math.abs(rock.vs) < 0.01, 'at rest');
 });
+
+test('a star boils a smooth hollow into the sea: no walls of water, and the deep sea bed stays covered', () => {
+  const sys = SolarSystem.real();
+  const e = sys.get('earth'), surf = surfaceOf(e), oc = oceanOf(surf);
+  // A deep-sea spot.
+  let s = 1e6;
+  while (surf.heightAt(s / e.radius) > -1500) s += 37e3;
+  const z = { s, r: 140, d: 80, k: 1 };
+  oc.dry = [z];
+  const o = {};
+  const at = (x) => { oc.wave(x, 0, o, 1e9); return { eta: o.eta, wet: o.wet, foam: o.foam }; };
+  const mid = at(s), far = at(s + 2000);
+  assert.ok(mid.wet, 'the sea bed far below is not laid bare');
+  assert.ok(far.eta - mid.eta > 60 && far.eta - mid.eta < 100, `a hollow about as deep as asked: ${far.eta - mid.eta}`);
+  assert.ok(mid.foam > 0.5, 'boiling, churned to foam');
+  // Smooth: the steepest slope across it is gentle (a wall would be near-vertical).
+  let steep = 0, prev = at(s - 300).eta;
+  for (let x = s - 298; x <= s + 300; x += 2) { const v = at(x).eta; steep = Math.max(steep, Math.abs(v - prev) / 2); prev = v; }
+  assert.ok(steep < 1.2, `slope ${steep.toFixed(2)}`);
+  // In shallow water (or with no depth limit) the middle does boil dry.
+  z.d = undefined;
+  assert.equal(at(s).wet, false);
+  oc.dry = [];
+});

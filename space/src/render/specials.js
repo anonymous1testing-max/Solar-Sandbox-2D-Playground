@@ -254,7 +254,9 @@ function drawStar(ctx, cam, sys, st) {
   if (r < 0.5 || F.x < -r * 3 || F.x > cam.w + r * 3 || F.y < -r * 3 || F.y > cam.h + r * 3) return;
   // A glowing disc on the ground that grows with the star.
   if (st.groundGlow > 0.005) {
-    const gy = groundAt(st.body, st.s) - st.y;
+    // Over the sea it glows on the water in the hollow it boils, not on the sea bed far below.
+    const bed = groundAt(st.body, st.s);
+    const gy = (st.ocean && st.dry ? Math.max(bed, -Math.min(-bed, st.dry.d ?? 0) * st.dry.k) : bed) - st.y;
     const uO = st.groundGlow;
     flat(ctx, F, 0, gy, st.radius);
     const [gx, gyy] = pt(F, 0, gy);
@@ -290,6 +292,9 @@ function drawStar(ctx, cam, sys, st) {
   g.addColorStop(1, 'rgba(255,20,15,0)');
   ctx.fillStyle = g;
   ctx.beginPath(); ctx.arc(F.x, F.y, R2, 0, TAU); ctx.fill();
+  // Outer layers thrown off as it pulses: thin, ragged shells of glowing gas,
+  // knotted and filamentary, reddening and fading as they spread.
+  if (st.shells?.length) drawShells(ctx, F, st);
   // The shock ring racing out as it collapses.
   if (st.shock > 0.004) {
     ctx.strokeStyle = `rgba(255,213,160,${st.shock})`;
@@ -297,6 +302,82 @@ function drawStar(ctx, cam, sys, st) {
     flat(ctx, F, 0, 0, st.shockR);
     ctx.stroke();
   }
+}
+
+const fr = (x) => x - Math.floor(x);
+const hs = (x) => fr(Math.sin(x * 12.9898) * 43758.5453);
+/** Smooth periodic noise round a circle (u in turns), from a few seeded waves. */
+function ringNoise(u, seed, t) {
+  let v = 0, a = 1, n = 0;
+  for (let k = 0; k < 5; k++) {
+    const f = 3 + k * k * 4 + Math.floor(hs(seed + k) * 4);
+    v += a * Math.sin(TAU * u * f + hs(seed * 1.7 + k) * TAU + t * (0.3 + 0.2 * k) * (k % 2 ? 1 : -1));
+    n += a; a *= 0.6;
+  }
+  return v / n;
+}
+
+function drawShells(ctx, F, st) {
+  const N = 220;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const sh of st.shells) {
+    if (!(sh.a > 0.01)) continue;
+    const R = sh.r * F.k, age = st.age - sh.t0, life = age / sh.life;
+    if (R < 2) continue;
+    const th = R * (0.035 + 0.05 * life); // it thickens as it spreads
+    // Colour: yellow-white when fresh, deep red as it cools.
+    const c0 = life < 0.3 ? [255, 214, 150] : life < 0.65 ? [255, 130, 60] : [200, 50, 40];
+    const outer = [], inner = [];
+    for (let i = 0; i <= N; i++) {
+      const u = i / N, a = u * TAU;
+      const n1 = ringNoise(u, sh.seed, age), n2 = ringNoise(u * 1.0, sh.seed + 31, age * 1.6);
+      const rr = R * (1 + 0.045 * n1 + 0.02 * n2 * life);
+      const w = th * (0.45 + 0.9 * (0.5 + 0.5 * ringNoise(u, sh.seed + 77, age * 0.7)));
+      outer.push([F.x + Math.cos(a) * (rr + w), F.y + Math.sin(a) * (rr + w)]);
+      inner.push([F.x + Math.cos(a) * Math.max(0, rr - w), F.y + Math.sin(a) * Math.max(0, rr - w)]);
+    }
+    const g = ctx.createRadialGradient(F.x, F.y, Math.max(0, R - th * 2.2), F.x, F.y, R + th * 2.2);
+    g.addColorStop(0, `rgba(${c0},0)`);
+    g.addColorStop(0.45, `rgba(${c0},${0.55 * sh.a})`);
+    g.addColorStop(0.55, `rgba(${c0},${0.55 * sh.a})`);
+    g.addColorStop(1, `rgba(${c0},0)`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    outer.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+    for (let i = N; i >= 0; i--) ctx.lineTo(inner[i][0], inner[i][1]);
+    ctx.closePath();
+    ctx.fill();
+    // Filaments: thin bright strands along the shell, broken up where the noise is low.
+    ctx.lineWidth = Math.max(0.7, th * 0.18);
+    ctx.strokeStyle = `rgba(255,${Math.round(200 - 120 * life)},${Math.round(130 - 90 * life)},${0.5 * sh.a})`;
+    ctx.beginPath();
+    let pen = false;
+    for (let i = 0; i <= N; i++) {
+      const u = i / N;
+      const on = ringNoise(u, sh.seed + 140, age * 0.5) > -0.1;
+      if (!on) { pen = false; continue; }
+      const a = u * TAU, rr = R * (1 + 0.045 * ringNoise(u, sh.seed, age) + 0.012 * ringNoise(u, sh.seed + 9, age * 2));
+      const x = F.x + Math.cos(a) * rr, y = F.y + Math.sin(a) * rr;
+      if (pen) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+      pen = true;
+    }
+    ctx.stroke();
+    // Knots: dense clumps glowing in the shell, and wisps trailing outward from them.
+    for (let k = 0; k < 36; k++) {
+      const u = hs(sh.seed + k * 3.3), a = u * TAU;
+      const rr = R * (1 + 0.045 * ringNoise(u, sh.seed, age)) + th * (hs(sh.seed + k) - 0.5);
+      const x = F.x + Math.cos(a) * rr, y = F.y + Math.sin(a) * rr;
+      const kr = Math.max(1, th * (0.5 + hs(sh.seed + k * 7) * 1.1));
+      glow(ctx, x, y, kr * 2.2, life < 0.4 ? [1, 0.85, 0.6] : [1, 0.42, 0.22], 0.55 * sh.a);
+      if (k % 3 === 0) {
+        ctx.lineWidth = Math.max(0.5, kr * 0.35);
+        ctx.strokeStyle = `rgba(255,120,60,${0.3 * sh.a})`;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * kr * 4, y + Math.sin(a) * kr * 4); ctx.stroke();
+      }
+    }
+  }
+  ctx.restore();
 }
 
 // ---- the Rainbow Rift --------------------------------------------------------

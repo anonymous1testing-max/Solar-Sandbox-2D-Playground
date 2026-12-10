@@ -491,7 +491,7 @@ export function drawModels(scene, ctx, sys, models, fx = null) {
     st.wob.forEach((w, i) => { if (i < 6) { wa.set([w.dir[0], w.dir[1], 0, w.A], i * 4); wt.set([st.age - w.t0, w.om, w.dm, w.wd], i * 4); } });
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.depthMask(false);
-    drawMesh(core, m, { x: it.x, y: it.y, k: it.k, yaw: st.age * 0.05, pitch: 0, roll: it.roll, pivot: [0, 0, 0], wob: st.wob.length ? [wa, wt] : null, soft: 1, heat: 0.8 + 0.2 * Math.sin(st.age * 5) });
+    drawMesh(core, m, { x: it.x, y: it.y, k: it.k, yaw: st.age * 0.05, pitch: 0, roll: it.roll, pivot: [0, 0, 0], wob: st.wob.length ? [wa, wt] : null, soft: 1, heat: 0.8 + 0.2 * Math.sin(st.age * 5) + 0.3 * (st.pulseK || 0) });
     gl.depthMask(true);
   }
   sweepPieces();

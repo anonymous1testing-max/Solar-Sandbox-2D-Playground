@@ -20,10 +20,10 @@
 
 import { clamp, TAU } from '../core/units.js';
 import { surfaceOf } from '../physics/explorer.js';
-import { airDensity, soundSpeed as cSound } from './terrain.js';
+import { airDensity, soundSpeed as cSound, hasSolidSurface } from './terrain.js';
 import { oceanOf } from './ocean.js';
 import { fracture } from './fracture.js';
-import { StellarEvent, stellarHeat } from './stellar.js';
+import { StellarEvent, stellarHeat, stellarFeed } from './stellar.js';
 import { frameToSpace } from './models.js';
 import { sound } from '../core/sound.js';
 
@@ -397,7 +397,7 @@ export class ModelFx {
       // Flying fast through air heats it (set by the model physics each frame).
       if (m.aeroT > 0.02) { const t = thOf(m); t.flux += 1.4 * Math.max(0, m.aeroT - t.T) + 0.8 * m.aeroT; }
       m.aeroT = 0;
-      const th = m._th;
+      let th = m._th;
       const D = m.dmg;
       if (D) {
         if (D.heat > 0) D.heat = Math.max(0, D.heat - dt / 7);
@@ -406,6 +406,14 @@ export class ModelFx {
           if (D.sm <= 0) { D.sm = 0.2; const L = m.size; this.em('smoke', m.body, m.s, m.y + m.dims().h * 0.5, 0, L * 0.25, rnd(5, 12), L * 0.2, L * rnd(0.8, 1.8), { drag: 0.3, rise: L * 0.004 }); }
         }
       }
+      // Standing on (or just over) ground that a star has made red-hot: it cooks from below.
+      const hb = m.body;
+      if (!m.space && hb.scorch > 0.05 && m.meta.proc !== 'core' && hasSolidSurface(hb)) {
+        const above = m.y - this.ground(hb, m.s), Lm = Math.max(m.size, 0.5);
+        const near = above < Lm * 0.6 ? 1 : clamp(1 - (above - Lm * 0.6) / (Lm * 6 + 50), 0, 1) * 0.5;
+        if (near > 0) { const t = thOf(m); t.flux += 0.45 * Math.min(1.6, hb.scorch) * near; t.prox = Math.max(t.prox, 0.4 * near * Math.min(1, hb.scorch)); }
+      }
+      th = m._th;
       if (!th) continue;
       const b = m.body;
       const rel = airRel(b, m.y), oxy = oxygen(b) && rel > 0 ? Math.min(1.2, Math.sqrt(rel)) : 0;
@@ -507,6 +515,7 @@ export class ModelFx {
         this.toast(`☄️ ${w.name} boiled away inside the stellar core`);
         sound.vaporize(this.nearOf(X, Y, r));
       });
+      stellarFeed(this, X, Y, r, dt);
       roar = Math.max(roar, this.nearOf(X, Y, r) * clamp(r / b.radius, 0, 1) * 0.6);
     }
     for (const st of this.stars) {
